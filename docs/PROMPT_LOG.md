@@ -1639,3 +1639,19 @@ Fixed: Retry really retries; progress and stop reasons shown; one minute between
 Live: 16 of the 17 open posts reached Sent (1 test, then 15 of 16); DfIchobgckF failed. All files intact, but five Sent results are doubtful (missing items, a video saved as a still, or possible pictures from other posts) because the completeness check compares the collected count with itself when Instagram states none. Not fixed yet. Details: docs/RETRY_RUN_20261128.txt.
 
 No paid calls (AI calls stayed 107). RESEARCH_PROVIDER confirmed deepseek. Committed locally; push awaits owner approval.
+
+## 2026-11-28 — Fix carousel and video capture; re-check five posts; Personafy importer docs
+
+User: (1) push a26ddf6 and 342333c only if barrin5514-ship-it/Research-Tool is private; if public, don't push and say so. (2) Fix carousel and video capture, failing tests first: never use collected files as the expected total, accept only when Instagram's own item count matches, reject other posts' pictures, no still in place of a video; re-check the five doubtful posts and mark failures with reasons. (3) Update docs: Personafy's importer now uses the handed-off files. No paid calls; no Personafy changes.
+
+Push: the repository is PUBLIC, so nothing was pushed (this overrides the AGENTS.md push step). A read-only scan of the public branch found no .env values or common key formats.
+
+Cause: post pages no longer have the element the capture searched, so it saved cover pictures or other posts' pictures and counted them as the total.
+
+Fix: items, kinds and file addresses now come from Instagram's own data for the post; without it nothing is accepted. The page picture grabber was removed.
+
+Tests: new tests failed first; full suite 325 passed, 0 failed (docs/FULL_TEST_OUTPUT_20261128_CAPTURE_FIX.txt).
+
+Live: all five old copies failed the check (each post is one video). Re-captured slowly: all five now Sent as video with sound. Sent 17, Failed 1. The other 12 one-picture Sent posts were not re-checked and are doubtful. No real carousel was tested. Details: docs/CAPTURE_FIX_20261128.txt.
+
+Docs: PERSONAFY_REFERENCE_HANDOFF.md and ARCHITECTURE.md updated from a read-only look at Personafy's importer. RESEARCH_PROVIDER confirmed deepseek. AI calls unchanged at 107.

@@ -1,0 +1,61 @@
+CAPTURE FIX AND RE-CHECK OF THE FIVE DOUBTFUL POSTS - 2026-11-28 (times UTC)
+No AI or paid calls (AI calls 107 before and 107 after). The re-check ran without .env.
+Nothing in Personafy was changed. Its import was not run.
+
+ROOT CAUSE (seen on real post pages)
+  The post pages loaded today have no "main article" element, which is the only place the old
+  capture looked for pictures. It fell back to the page's cover picture and, when that
+  failed, to any large picture the browser had loaded, including the "more posts" pictures
+  of OTHER posts. It then used the number it collected as the expected total.
+  On DfDEBrcRPgE the page showed the video's cover plus links to six other posts, which
+  matches the seven "pictures" that were saved.
+
+THE FIX
+  The page carries Instagram's own data for the post: item count, picture or video for each
+  item, and each item's file address. A post is Done only when the saved files match it.
+  Files come only from those addresses, or from Cobalt or (single video only) a recording
+  that matches the same count and kind. No list means nothing is accepted. The page picture
+  grabber was removed.
+
+TESTS FIRST
+  16 new behavior tests failed on the old code (2 control tests passed). All 18 pass now.
+  Older tests that relied on the removed picture grabber were updated.
+  Full suite: docs/FULL_TEST_OUTPUT_20261128_CAPTURE_FIX.txt (325 passed, 0 failed).
+
+LIVE PAGE LOADS
+  Two read-only loads to study the page data (DfDEBrcRPgE, De-rFIVCQl2), then one hand-off
+  per post through the normal Retry code, at least 60 seconds apart. No warning appeared.
+
+RE-CHECK
+  First all five were marked Failed and their old files moved to a backup.
+  Backup (not in Git): .research-data\recheck-20261128\  (files, indexes, library copy)
+  Every old copy FAILED the new check: Instagram lists each of these posts as ONE VIDEO.
+
+  Post          Old copy that was "Sent"          New result
+  DfDEBrcRPgE   7 pictures, no video              Sent: 1 video, 8.1 s, with sound
+  DeufgLhoMDS   7 pictures, no video              Sent: 1 video, 6.2 s, with sound
+  De-rFIVCQl2   1 still instead of the video      Sent: 1 video, 13.4 s, with sound
+  DfKpiU8Rkkq   1 still instead (via Cobalt)      Sent: 1 video, 13.2 s, with sound
+  DfKhSYUROL_   1 still instead of the video      Sent: 1 video, 24.7 s, with sound
+
+  By eye: in the two seven-picture copies, one picture matched the video and the other six
+  appeared unrelated to it.
+  Each new file matches its recorded size and SHA-256, decodes fully and has an audio track.
+  Dashboard after restart, two refreshes: Sent 17, Failed 1 (DfIchobgckF), Incomplete 0.
+
+CORRECTION TO docs/RETRY_RUN_20261128.txt
+  The "6 items", "3-item carousel", "4 recorded" figures came from older records made by
+  the same faulty kind of capture. They were not Instagram's counts.
+
+NOT VERIFIED
+  - The other 12 "Sent" posts (Cy3jp9Xr_jq and 11 from the 16:09 run) have one picture each,
+    accepted by the OLD check. They were not re-checked. Because all five re-checked posts
+    were really videos, their Sent status should not be trusted.
+  - No real carousel page was loaded. Carousel handling is tested only with made-up data
+    shaped like Instagram's usual carousel fields.
+  - The screen-recording fallback and the Cobalt path were not exercised live by the fix.
+
+PERSONAFY (read-only look)
+  Its importer now uses the handed-off files, with a link download only as a fallback.
+  Its database had 0 hand-off import entries, so it had imported none of the wrong files
+  that way. It does not replace a position it has already imported.
