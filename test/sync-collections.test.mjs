@@ -145,3 +145,10 @@ test('a security warning on a collection page turns auto-sync off and imports no
   assert.equal(store.get('Fresh'), undefined);
   assert.ok(!instagram.visits.includes(instagram.tiles[1].path), 'nothing more is opened after a warning');
 });
+
+test('the sync message says how many collections were checked, so a total miss is visible', async t => {
+  const { result } = await syncOnce(t, standard());
+  assert.equal(result.message, 'Found 3 new posts. No analysis started. Checked 4 collections; 2 of the new posts were in one.');
+  const none = await syncOnce(t, pretendInstagram({ allPosts: ['Fresh', 'Known'], collections: [] }));
+  assert.equal(none.result.message, 'Found 1 new posts. No analysis started. Checked 0 collections; 0 of the new posts were in one.');
+});
