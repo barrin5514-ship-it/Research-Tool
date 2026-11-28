@@ -6,6 +6,8 @@ import {displayRoutes,projectVideoIdeas,projectResultAnchor} from './result-rout
 import {lastRunOutcome} from './last-run.mjs';
 import {INPUT_LIMITS,validateImportFile} from './input-limits.mjs';
 import {nextBatch} from './batch-preview.mjs';
+// Status words and the "hide sent" filter for the hand-off list.
+import {handoffLabel,filterHandoffs,handoffFilterText} from './handoff-view.mjs';
 import {thumbnailNode} from './thumbnail-view.mjs';
 import {savedRecipes} from './recipes.mjs';
 import {mountRecipes} from './recipes-view.mjs';
@@ -81,6 +83,8 @@ async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.leng
 async function runSavedResult(video,button,feedback){button.disabled=true;try{const preview=await action('/api/posts/analyze/preview',{id:video.id});if(window.confirm('Run again using saved text and current projects? Estimated DeepSeek cost: $'+preview.estimatedUSD.toFixed(4)+'.')){await action('/api/posts/analyze/confirm',{token:preview.token,confirmed:true});feedback.textContent='Analysis saved. Reopen the result to see the latest answers.';}else feedback.textContent='Cancelled. No paid call made.';}catch(error){feedback.textContent=error.message;}finally{button.disabled=savedRunState(state.videos.find(v=>v.id===video.id)||video,state).disabled;}}
 let handoffFingerprint='';
 $('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
+$('reference-handoff-filter').onchange=()=>render();
+$('reference-handoff-stop').onclick=()=>action('/api/stop').then(()=>message('Stopping. It can take up to a minute to finish the current step.')).catch(()=>{});
 $('reference-handoff-retry-all').onclick=()=>action('/api/reference-handoff/retry',{id:'all'}).then(r=>message(r.message)).catch(()=>{});
 $('send-personafy-references').onclick=()=>sendDestination('personafy_reference');
 $('send-coachlab-suggestions').onclick=()=>sendDestination('coachlab');
@@ -97,7 +101,53 @@ function renderPersonafyPicker(doneCodes){
  syncPersonafySelectAll();
 }
 function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')];const all=$('personafy-select-all');all.checked=boxes.length>0&&boxes.every(box=>box.checked);all.disabled=!boxes.length;for(const box of boxes)box.checked=personafySelected.has(box.dataset.videoId);$('personafy-send-status').textContent=personafyMessage||((personafySelected.size?personafySelected.size+' selected.':'Pick posts, then send.'));const enrichment=state.enrichment||{};$('personafy-load-meta').disabled=Boolean(enrichment.running);$('personafy-meta-status').textContent=enrichment.running?'Loading '+(enrichment.done||0)+' of '+(enrichment.total||'…')+' — this is slow on purpose.':(enrichment.stopped||enrichment.message||'');}
-function renderReferenceHandoff(value){if(!value)return;const fingerprint=JSON.stringify([value.enabled,value.items]);if(fingerprint!==handoffFingerprint){handoffFingerprint=fingerprint;$('reference-handoff-enabled').checked=value.enabled;const done=(value.items||[]).filter(item=>item.status==='Done');const pending=(value.items||[]).filter(item=>item.status!=='Done');$('reference-handoff-list').replaceChildren(...pending.map(item=>{const row=el('article',undefined,'reference-handoff-row');const video=state.videos.find(v=>v.id===item.code);if(video)row.append(thumbnailNode(document,video.thumbnailUrl));const link=el('a',video?.result?.title||video?.title||item.caption||item.code);link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';const open=el('a','Open on Instagram','personafy-open');open.href=item.url;open.target='_blank';open.rel='noopener noreferrer';row.append(link,open,el('strong',item.status),el('p',item.reason||'Validated media saved in the hand-off folder.','small'));if(['Failed','Incomplete'].includes(item.status)){const retry=el('button','Retry','secondary');retry.dataset.referenceRetry=item.code;retry.onclick=()=>action('/api/reference-handoff/retry',{id:item.code}).then(r=>message(r.message)).catch(()=>{});row.append(retry);}return row;}));if(!pending.length)$('reference-handoff-list').append(el('p','No reference posts need attention.','small'));$('personafy-sent-summary').textContent='Sent to Personafy ('+done.length+')';$('personafy-sent-list').replaceChildren(...done.slice(0,100).map(item=>{const link=el('a',item.caption||item.code);link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';const row=el('p');row.append(link,el('span',' · '+(item.savedAt?new Date(item.savedAt).toLocaleDateString():'saved'),'small'));return row;}));if(!done.length)$('personafy-sent-list').append(el('p','Nothing sent to Personafy yet.','small'));renderPersonafyPicker(new Set(done.map(item=>item.code)));}$('reference-handoff-folder').textContent=value.root;$('reference-handoff-status').textContent='Sent to Personafy: '+value.sent+', Failed: '+value.failed+', Incomplete: '+value.incomplete+' · Last sync: '+(value.lastSynced?new Date(value.lastSynced).toLocaleString():'Never')+'. '+value.message;const disabled=!value.enabled||value.running||state.queue.running||state.queue.active>0||state.rechecks?.running||state.combining?.running||state.savedSync?.running;for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;$('reference-handoff-retry-all').disabled=disabled||!value.items.some(r=>['Failed','Incomplete'].includes(r.status));$('personafy-send-selected').disabled=value.running;syncPersonafySelectAll();}
+// One list for every hand-off. Each row shows its status word, the reason, and when it was last tried.
+function renderReferenceHandoff(value){
+ if(!value)return;
+ const items=value.items||[],filter=$('reference-handoff-filter').value;
+ const fingerprint=JSON.stringify([value.enabled,value.running,filter,items]);
+ if(fingerprint!==handoffFingerprint){
+  handoffFingerprint=fingerprint;
+  $('reference-handoff-enabled').checked=value.enabled;
+  const shown=filterHandoffs(items,filter);
+  $('reference-handoff-list').replaceChildren(...shown.map(item=>{
+   const row=el('article',undefined,'reference-handoff-row');
+   const video=state.videos.find(v=>v.id===item.code);
+   if(video)row.append(thumbnailNode(document,video.thumbnailUrl));
+   const label=handoffLabel(item,value.running);
+   row.append(el('strong',label,'handoff-badge handoff-'+label.toLowerCase().replace(' ','-')));
+   const link=el('a',video?.result?.title||video?.title||item.caption||item.code);
+   link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
+   const open=el('a','Open on Instagram','personafy-open');
+   open.href=item.url;open.target='_blank';open.rel='noopener noreferrer';
+   row.append(link,open);
+   const when=item.status==='Done'?(item.savedAt?'Sent '+new Date(item.savedAt).toLocaleString():'Sent'):(item.lastAttempt?'Last tried '+new Date(item.lastAttempt).toLocaleString():'Not tried yet');
+   row.append(el('p',item.status==='Done'?'Files are in the hand-off folder.':item.reason||'No reason was recorded.','small'),el('p',item.code+' \u00b7 '+when,'small'));
+   if(item.status!=='Done'){
+    const retry=el('button','Retry','secondary');
+    retry.dataset.referenceRetry=item.code;
+    retry.onclick=()=>action('/api/reference-handoff/retry',{id:item.code}).then(r=>message(r.message)).catch(()=>{});
+    row.append(retry);
+   }
+   return row;
+  }));
+  if(!shown.length)$('reference-handoff-list').append(el('p',items.length?'No posts match this view.':'Nothing has been handed off yet.','small'));
+  $('reference-handoff-count').textContent=handoffFilterText(items,filter);
+  renderPersonafyPicker(new Set(items.filter(item=>item.status==='Done').map(item=>item.code)));
+ }
+ $('reference-handoff-folder').textContent=value.root;
+ // The progress or result message comes first, so it is clear whether anything is happening.
+ $('reference-handoff-status').textContent=value.message+' Sent: '+value.sent+', Failed: '+value.failed+', Incomplete: '+value.incomplete+' \u00b7 Last Instagram sync: '+(value.lastSynced?new Date(value.lastSynced).toLocaleString():'Never')+'.';
+ const busyElsewhere=state.queue.running||state.queue.active>0||state.rechecks?.running||state.combining?.running||state.savedSync?.running;
+ const disabled=!value.enabled||value.running||busyElsewhere;
+ // Say why Retry is greyed out instead of leaving a dead button.
+ $('reference-handoff-hint').textContent=value.running?'Sending now, about one post a minute. Retry is off until this finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
+ for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;
+ $('reference-handoff-retry-all').disabled=disabled||!items.some(r=>r.status!=='Done');
+ $('reference-handoff-stop').disabled=!value.running;
+ $('personafy-send-selected').disabled=value.running;
+ syncPersonafySelectAll();
+}
 function renderPostDetail(){const video=state.videos.find(v=>v.id===selectedPostId),panel=$('library-post-detail');panel.hidden=!video;if(!video)return;const detail=postDetail(video);$('post-detail-heading').textContent=detail.title;$('post-detail-facts').replaceChildren(...[['Collection',detail.collection],['Status',detail.status]].flatMap(([label,value])=>[el('dt',label),el('dd',value)]));$('post-detail-original').href=detail.url;const finished=Boolean(video.result?.summary?.trim()),run=finished?savedRunState(video,state):runNowState(video,state);$('post-run-controls').hidden=!finished&&!['pending','retry_wait','running'].includes(video.status);$('run-post-now').textContent=finished?'Run again':'Run now';$('run-post-now').disabled=run.disabled||busy;$('post-run-note').textContent=run.note;$('single-run-confirm').hidden=!singleRunPreview||singleRunPreview.id!==video.id;$('confirm-post-run').disabled=run.disabled||busy;if(singleRunPreview?.id===video.id){$('single-run-estimate').textContent='Analyze this post only? Estimated DeepSeek cost: about $'+singleRunPreview.estimatedUSD.toFixed(4)+'.';$('single-run-cost-note').textContent=singleRunPreview.note;}}
 function postTitleLink(video,title){const link=el('a',title||postDetail(video).title,'post-title-link');const destination=postDestination(video,state.projects||[],state.excludedCollections||[]);link.href=destination.href;link.onclick=event=>{if(destination.type==='detail'){event.preventDefault();if(selectedPostId!==video.id){singleRunPreview=null;$('post-run-status').textContent='';}selectedPostId=video.id;renderPostDetail();$('library-post-detail').focus({preventScroll:true});$('library-post-detail').scrollIntoView({block:'start'});}else{if(!document.getElementById(destination.href.slice(1))){resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();}if(!document.getElementById(destination.href.slice(1))){event.preventDefault();selectedPostId=video.id;renderPostDetail();$('library-post-detail').scrollIntoView({block:'start'});}}};return link;}
 $('close-post-detail').onclick=()=>{selectedPostId=null;singleRunPreview=null;renderPostDetail();};

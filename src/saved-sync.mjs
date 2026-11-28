@@ -2,6 +2,17 @@ import {normalizePastedPostUrl} from './importer.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 export const SYNC_LIMIT=30;
 export function syncWarning(snapshot){const text=(snapshot.text||'').slice(0,16000);if(snapshot.blocked||snapshot.alert||snapshot.dialog||/\/accounts\/login|\/challenge|\/checkpoint|\/accounts\/suspended/i.test(snapshot.path||'')||snapshot.password||snapshot.captcha||/captcha|confirm (?:it.s|you.re) you|verify your identity|suspicious (?:activity|login)|try again later|too many requests|rate limit|we restrict certain activity|automated behavio[u]?r|account.*(?:suspended|restricted)|security check/i.test(text))return 'Instagram asked for a login or security check, or limited access. Auto-sync is off. Open the Research Agent sign-in browser yourself.';return null;}
+// Names, in plain words, what made syncWarning stop. Returns null when nothing did.
+export function accessSignal(snapshot){
+ if(!syncWarning(snapshot))return null;
+ if(/\/accounts\/login|\/challenge|\/checkpoint|\/accounts\/suspended/i.test(snapshot.path||''))return 'it was sent to a login or security-check page';
+ if(snapshot.password)return 'a password box (sign-in page)';
+ if(snapshot.captcha)return 'a CAPTCHA';
+ if(snapshot.blocked)return 'Instagram refused a request (401, 403 or 429)';
+ if(snapshot.alert)return 'an alert message on the page';
+ if(snapshot.dialog)return 'a pop-up window on the page';
+ return 'warning words on the page';
+}
 export async function collectSaved({snapshot,scroll,known,wait=delay,active=()=>true,limit=SYNC_LIMIT}){const items=[],seen=new Set();limit=Math.min(SYNC_LIMIT,Math.max(0,limit));let inspected=0,stalls=0;for(let page=0;page<12&&inspected<limit&&active();page++){const state=await snapshot(),warning=syncWarning(state);if(warning)throw Error(warning);if(!state.savedPage)throw Error('Instagram Saved page could not be confirmed. Auto-sync is off.');let found=0;for(const href of state.links||[]){let post;try{post=normalizePastedPostUrl(href);}catch{continue;}if(seen.has(post.shortcode))continue;seen.add(post.shortcode);inspected++;found++;if(known(post.shortcode))return {items,inspected,stoppedAtKnown:true,handledPost:post};items.push({...post,originalUrl:'https://www.instagram.com'+new URL(href).pathname.replace(/\/?$/,'/'),title:'Instagram post',collections:[]});if(inspected>=limit)break;}if(!found)stalls++;else stalls=0;if(stalls>=2||inspected>=limit)break;await wait(4500);if(!active())break;const check=await snapshot(),nextWarning=syncWarning(check);if(nextWarning)throw Error(nextWarning);if(!check.savedPage)throw Error('Instagram Saved page could not be confirmed. Auto-sync is off.');await scroll();}return {items:active()?items:[],inspected,stoppedAtKnown:false};}
 // Sync keeps each post's collection names (filled in by saved-page.mjs). If some collections
 // could not be checked, the message says so instead of staying quiet.

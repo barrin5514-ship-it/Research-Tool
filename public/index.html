@@ -148,8 +148,17 @@
 <label><input id="reference-handoff-enabled" type="checkbox"> Send new reference posts to Personafy</label><button id="reference-handoff-save" class="secondary">Save hand-off setting</button>
 <p class="small">Off until you turn it on. Also enable Auto-sync saved posts above. Copies media to the hand-off folder; it does not import into or change Personafy. Reference posts remain excluded from research. No AI calls.</p>
 <p id="reference-handoff-status" role="status"></p><p id="reference-handoff-folder" class="small"></p>
-<h4>Failed or incomplete hand-offs</h4>
-<button id="reference-handoff-retry-all" class="secondary">Retry all failed</button><div id="reference-handoff-list"></div>
+<h4>Hand-off status</h4>
+<p class="small">Sent means the real files are in the hand-off folder. It does not mean Personafy has imported them.</p>
+<div class="handoff-tools">
+  <label for="reference-handoff-filter">Show</label>
+  <select id="reference-handoff-filter"><option value="hide-sent" selected>Hide sent (needs attention)</option><option value="all">All posts</option><option value="sent">Sent only</option><option value="failed">Failed only</option><option value="incomplete">Incomplete only</option></select>
+  <button id="reference-handoff-retry-all" class="secondary" type="button">Retry all not sent</button>
+  <button id="reference-handoff-stop" class="secondary" type="button">Stop sending</button>
+</div>
+<p id="reference-handoff-hint" class="small" role="status"></p>
+<p id="reference-handoff-count" class="small"></p>
+<div id="reference-handoff-list"></div>
 <div class="personafy-picker" aria-labelledby="personafy-picker-heading">
   <h4 id="personafy-picker-heading">Send other posts to Personafy</h4>
   <p class="small">Pick any saved posts for Personafy's media library. Media is copied into the same hand-off folder and format. This does not analyze the post or change Personafy's code.</p>
@@ -161,10 +170,6 @@
   <button id="personafy-send-selected">Send selected to Personafy</button>
   <p id="personafy-send-status" class="small" role="status"></p>
 </div>
-<details id="personafy-sent" class="personafy-sent">
-  <summary id="personafy-sent-summary">Sent to Personafy (0)</summary>
-  <div id="personafy-sent-list"></div>
-</details>
 </section>
 <div class="panel batch-controls"><label for="batch-size">Videos per batch</label><select id="batch-size"><option>3</option><option>5</option><option selected>10</option><option>25</option></select><label for="batch-collection">Collections for next batch</label><p class="small" id="batch-collection-help">Choose one or more collections for the next batch to process. Hold Ctrl (or Command) to choose several.</p><select id="batch-collection" multiple size="4" aria-describedby="batch-collection-help"><option>All</option></select><p class="small">Start shows an upper cost estimate and asks for confirmation. The estimate includes automatic apply plans for matched ideas.</p><button id="start">Start batch</button><button id="pause" class="secondary">Stop after current video</button><section class="next-batch" aria-labelledby="preview-heading"><h3 id="preview-heading">Next batch preview</h3><p id="batch-preview-count" class="small"></p><ol id="batch-preview"></ol></section><div class="money-cards"><section class="money-card" aria-labelledby="balance-heading"><h3 id="balance-heading">DeepSeek balance</h3><p id="deepseek-balance" class="money-value">Not checked</p><div class="money-meta"><span id="balance-updated">Not checked yet</span><button id="refresh-balance" class="secondary">Refresh</button></div><details><summary>Give me more</summary><p id="balance-extra" class="small"></p></details></section><section class="money-card" aria-labelledby="spent-heading"><h3 id="spent-heading">Spent so far</h3><p id="spending-tracker" class="money-value">Not available</p><p id="spending-tiny" class="small" hidden>less than $0.01</p><p id="spending-count" class="small"></p><details><summary>Give me more</summary><p id="spending-extra" class="small"></p></details></section></div></div><div class="toolbar"><p id="queue-state" class="small">Loading…</p><p id="batch-progress" role="status"></p></div>
 <details class="panel exclusion-settings"><summary>Excluded collections</summary><p id="exclusion-totals" class="small"></p><p class="small">Checked collections stay in your library and are skipped, even when posts are saved elsewhere. “Not reference” allows that one post.</p><div id="excluded-options"></div></details><details class="panel skipped-panel"><summary id="skipped-summary">Skipped</summary><p class="small">Excluded collections and text-identified visual references stay here. “Not reference — analyze it” runs one video, or queues it if other work is active.</p><div id="skipped-items"></div></details><details class="panel batch-list" open><summary>Posts from the last run — outcomes</summary><p class="small">These are outcomes from the last run. The next batch preview above is a separate list.</p><ol id="batch-posts"></ol></details><div class="library-layout"><aside class="sidebar"><h3>Browse your library</h3><p class="small">Choose a collection to see its posts that are still left to do.</p><nav id="collections" aria-label="Collection filters"></nav><p class="small">Counts show posts still to do, including earlier imports.</p></aside><div id="library-items"></div></div>

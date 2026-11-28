@@ -1,0 +1,30 @@
+// Plain rules for the hand-off list: which status word each post gets, and which
+// posts a filter shows. Kept apart from the page so it can be tested.
+
+// "Sent" means the real files are in the hand-off folder. While a run is going,
+// a queued post says "Waiting" and the one being worked on says "Sending now".
+export function handoffLabel(item, running = false) {
+  if (item.status === 'Done') return 'Sent';
+  if (running && item.reason === 'The hand-off is being prepared.') return 'Sending now';
+  if (running && item.reason === 'Waiting for its turn.') return 'Waiting';
+  return item.status === 'Failed' ? 'Failed' : 'Incomplete';
+}
+
+// "hide-sent" is the normal view, so finished posts never look stuck in the list.
+export function filterHandoffs(items = [], filter = 'hide-sent') {
+  const keep = {
+    all: () => true,
+    sent: item => item.status === 'Done',
+    failed: item => item.status === 'Failed',
+    incomplete: item => item.status !== 'Done' && item.status !== 'Failed',
+    'hide-sent': item => item.status !== 'Done',
+  }[filter] || (item => item.status !== 'Done');
+  // In the "all" view, posts that still need attention come first.
+  return items.filter(keep).sort((a, b) => Number(a.status === 'Done') - Number(b.status === 'Done'));
+}
+
+export function handoffFilterText(items = [], filter = 'hide-sent') {
+  const shown = filterHandoffs(items, filter).length;
+  const hidden = filter === 'hide-sent' ? items.length - shown : 0;
+  return `Showing ${shown} of ${items.length} posts.` + (hidden ? ` ${hidden} sent post${hidden === 1 ? ' is' : 's are'} hidden.` : '');
+}

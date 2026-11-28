@@ -1,10 +1,18 @@
 import {join,resolve,relative} from 'node:path';import {mkdir,lstat,readFile,rename,unlink,readdir} from 'node:fs/promises';import {randomUUID} from 'node:crypto';import {setTimeout as delay} from 'node:timers/promises';import {HANDOFF_ROOT,HANDOFF_SCHEMA_VERSION,POST_CODE,safeDirectory,safeMediaPath,validateMedia,atomicJSON,fileHash} from './reference-media.mjs';import {readPersonafyReferences} from './personafy-references.mjs';import {acquireReference} from './reference-acquisition.mjs';
+// A slow pace, so Instagram is never sent requests in quick succession.
+export const HANDOFF_GAP_MS=60_000;      // between one post and the next
+export const PAGE_PAUSE_MS=15_000;       // before one post's page is opened a second time
+export const MAX_EMPTY_IN_A_ROW=3;       // stop after this many posts in a row save nothing
+const BROWSER_NOT_READY="The Research Tool's own Instagram browser was open or busy, or its sign-in was not confirmed. Close that window, then retry.";
 // Turns a hand-off error into a short reason the owner can act on.
 function handoffReason(error){
  // A missing Personafy file already has a plain explanation; show it unchanged.
  if(error?.dependencyMissing)return error.message;
- if(error?.handoffStop)return 'The Research Agent browser was busy. Close its sign-in window and retry once.';
- if(error?.safetyStop)return 'Instagram needs a sign-in or security check. Reconnect the browser, then retry.';
+ // Checked first: these are the tool's own browser messages. They mention "sign-in"
+ // even though Instagram said nothing.
+ if(error?.handoffStop||error?.code==='BROWSER_BUSY'||/sign-in browser|browser is busy/i.test(String(error?.message||'')))return BROWSER_NOT_READY;
+ if(error?.safetyStop)return 'Instagram needs a sign-in or security check. Open the research browser and check your account before retrying.'+(error.signal?' What the tool saw: '+error.signal+'.':'');
+ if(/did not load the post page/i.test(String(error?.message||'')))return String(error.message).slice(0,200);
  const message=String(error?.message||'');
  if(/recording was unavailable|recording timed out|no usable media|preview/i.test(message))return 'Instagram did not return a playable recording. The post may be photo-only, private, or the sign-in needs refreshing.';
  if(/login|sign in|sign-in|confirm/i.test(message))return 'Instagram sign-in is required. Sign in through Research Agent, confirm, then retry.';
@@ -35,17 +43,46 @@ export class ReferenceHandoff{
    // A hand-picked send keeps going unless you press Stop, even when the automatic
    // hand-off switch is off. An automatic send also stops if the switch is turned off.
    const keepGoing=()=>manual?!this.stopping:this.active();
-   const result=await this.acquire(record,{directory:temporary,browser:this.browser,active:keepGoing});if(!keepGoing())throw Error('Hand-off was turned off.');const files=[];for(const item of result.files){try{const safe=await safeMediaPath(temporary,relative(temporary,item.path)),valid=await this.validate(safe.path);if(valid.kind==='video'&&result.expectedMs&&Math.abs(valid.durationSeconds*1000-result.expectedMs)>Math.max(100,result.expectedMs*.02))result.complete=false;const name='media-'+String(item.position).padStart(2,'0')+'.'+valid.extension,destination=join(folder,name);try{const old=await lstat(destination);if(old.isSymbolicLink()||!old.isFile())throw Error('Unsafe destination file.');}catch(e){if(e.code!=='ENOENT')throw e;}const sha256=await fileHash(safe.path);await rename(safe.path,destination);files.push({name,position:item.position,...valid,sha256,validatedMtime:safe.info.mtimeMs,validatedAt:new Date(this.now()).toISOString()});}catch{result.complete=false;result.reason='One or more media files could not be opened completely.';}}
+   const result=await this.acquire(record,{directory:temporary,browser:this.browser,active:keepGoing,pause:()=>this.wait(PAGE_PAUSE_MS)});if(!keepGoing())throw Error('Hand-off was turned off.');const files=[];for(const item of result.files){try{const safe=await safeMediaPath(temporary,relative(temporary,item.path)),valid=await this.validate(safe.path);if(valid.kind==='video'&&result.expectedMs&&Math.abs(valid.durationSeconds*1000-result.expectedMs)>Math.max(100,result.expectedMs*.02))result.complete=false;const name='media-'+String(item.position).padStart(2,'0')+'.'+valid.extension,destination=join(folder,name);try{const old=await lstat(destination);if(old.isSymbolicLink()||!old.isFile())throw Error('Unsafe destination file.');}catch(e){if(e.code!=='ENOENT')throw e;}const sha256=await fileHash(safe.path);await rename(safe.path,destination);files.push({name,position:item.position,...valid,sha256,validatedMtime:safe.info.mtimeMs,validatedAt:new Date(this.now()).toISOString()});}catch{result.complete=false;result.reason='One or more media files could not be opened completely.';}}
  const complete=result.complete&&files.length>0&&files.length===result.expected;const previous=record.files||[];
  // Say what kind of post this is, based on the files actually saved (replaces any old value).
  const postType=Math.max(files.length,Number(result.expected)||0)>1?'carousel':files[0]?(files[0].kind==='video'?'video':'photo'):null;
  record={...record,postType,status:complete?'Done':(files.length||result.photoOnly)?'Incomplete':'Failed',reason:complete?null:result.reason||'No usable full media could be confirmed.',caption:result.meta?.caption||'',captionSource:result.meta?.captionSource||'not_available',postedAt:result.meta?.postedAt||null,savedAt:new Date(this.now()).toISOString(),method:result.method,expectedItems:result.expected,complete,files};await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,...record});this.save(record);await this.index();if(files.length)for(const old of previous){if(files.some(f=>f.name===old.name)||!/^media-\d+\.(?:jpg|png|webp|gif|bmp|mp4|webm)$/.test(old.name))continue;try{await safeDirectory(folder);const obsolete=join(folder,old.name),info=await lstat(obsolete);if(info.isFile()&&!info.isSymbolicLink())await unlink(obsolete);}catch{}}
- }catch(error){record.status=record.files?.length?'Incomplete':'Failed';record.complete=false;record.reason=handoffReason(error);this.save(record);if(folder)await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,caption:record.caption||'',postedAt:record.postedAt||null,...record}).catch(()=>{});if(error.handoffStop)throw error;if(error.safetyStop){this.configure(false);const setting=this.store.setting('saved-sync',{});this.store.setSetting('saved-sync',{...setting,enabled:false,message:record.reason});}await this.index().catch(()=>{});if(error.safetyStop)throw error;
+ }catch(error){
+   // A busy browser would fail every later post too, so it ends the run.
+   if(error?.code==='BROWSER_BUSY')error.handoffStop=true;
+   record.status=record.files?.length?'Incomplete':'Failed';record.complete=false;record.reason=handoffReason(error);this.save(record);if(folder)await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,caption:record.caption||'',postedAt:record.postedAt||null,...record}).catch(()=>{});if(error.handoffStop)throw error;if(error.safetyStop){this.configure(false);const setting=this.store.setting('saved-sync',{});this.store.setSetting('saved-sync',{...setting,enabled:false,message:record.reason});}await this.index().catch(()=>{});if(error.safetyStop)throw error;
  }finally{if(temporary){try{for(const name of await readdir(temporary)){const path=join(temporary,name),info=await lstat(path);if(info.isFile()&&!info.isSymbolicLink())await unlink(path);}const {rmdir}=await import('node:fs/promises');await rmdir(temporary);}catch{}}}}
  async sync(){if(!this.active()||this.running||this.isBusy())return;this.running=true;this.cache.clear();try{await this.browser?.requireCapture?.();await safeDirectory(this.root,{create:true});const known=await this.personafy();for(const row of this.rows())if(row.status==='Done'&&!await this.good(row))this.save({...row,status:'Incomplete',complete:false,automaticRetryUsed:false,reason:'The saved copy is missing or no longer opens.'});const retries=this.rows().filter(r=>!known.has(r.code)&&['Failed','Incomplete'].includes(r.status)&&!r.automaticRetryUsed).slice(0,30);const handled=new Set(known);for(const row of this.rows())if(await this.good(row))handled.add(row.code);const found=retries.length<30?await this.browser.collectSaved({collection:'reference',limit:30-retries.length,known:id=>handled.has(id),active:()=>this.active()}):{items:[]};if(!this.active())return;const items=found.items||[];if(found.handledPost)items.push(found.handledPost);this.store.import(items.map(p=>({...p,collections:['reference']})));const jobs=[...retries.map(record=>({record,automatic:true}))];for(const item of found.items||[]){const old=this.rows().find(r=>r.code===item.shortcode);if(handled.has(item.shortcode)||old||jobs.some(j=>j.record.code===item.shortcode))continue;const record={code:item.shortcode,url:item.originalUrl||item.url,status:'Incomplete',automaticRetryUsed:false,attempts:0,files:[]};this.save(record);jobs.push({record,automatic:false});}
- for(const job of jobs.slice(0,30)){if(!this.active())break;await this.attempt(job.record,{automatic:job.automatic});if(this.active())await this.wait(20000);}this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:new Date(this.now()).toISOString(),message:'Reference check finished. No research calls were made.'});await this.index();this.store.logCheck('reference-handoff',{posts:jobs.length,message:'Reference check completed.'});
+ for(const [index,job] of jobs.slice(0,30).entries()){if(index&&this.active())await this.wait(HANDOFF_GAP_MS);if(!this.active())break;await this.attempt(job.record,{automatic:job.automatic});}this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:new Date(this.now()).toISOString(),message:'Reference check finished. No research calls were made.'});await this.index();this.store.logCheck('reference-handoff',{posts:jobs.length,message:'Reference check completed.'});
  }catch(error){this.configure(false);const missing=error?.dependencyMissing?error.message:null;this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:new Date(this.now()).toISOString(),message:missing||'Reference hand-off stopped. Check Instagram sign-in/security, the Personafy reference database and the hand-off folder; turn it on again after checking.'});const setting=this.store.setting('saved-sync',{});this.store.setSetting('saved-sync',{...setting,enabled:false,message:missing||'Auto-sync stopped because the reference hand-off needs attention.'});this.store.logCheck('reference-handoff',{message:'Reference check stopped safely.'});}finally{this.running=false;}}
  stop(){this.stopping=true;}
+ // Saves the one-line progress message the dashboard shows above the hand-off list.
+ say(message){this.store.setSetting('reference-handoff',{...this.settings(),message});}
+ // Sends posts one at a time at a slow pace, and keeps count so the result can be reported.
+ async runPosts(records,{label,manual=false,skip=()=>null}){
+  const total=records.length;let tried=0,sent=0,empty=0,stopped=null,started=false;
+  const halted=()=>manual?this.stopping:!this.active();
+  for(const [index,record] of records.entries()){
+   if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}
+   const skipReason=skip(record);
+   if(skipReason){this.save({...record,reason:skipReason});continue;}
+   if(started){await this.wait(HANDOFF_GAP_MS);if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}}
+   started=true;this.say(label+' post '+(index+1)+' of '+total+'. One post a minute; no AI calls.');
+   const current=()=>this.rows().find(row=>row.code===record.code);
+   try{await this.attempt(record,{manual});}catch(error){tried++;if(error.safetyStop||error.handoffStop){stopped=current()?.reason||handoffReason(error);break;}throw error;}
+   tried++;
+   const status=current()?.status;
+   if(status==='Done')sent++;
+   empty=status==='Failed'?empty+1:0;
+   if(empty>=MAX_EMPTY_IN_A_ROW&&index<total-1){stopped='Three posts in a row saved nothing, so the tool stopped to be careful. Check Instagram in the research browser.';break;}
+  }
+  return {total,tried,sent,stopped};
+ }
+ // The final line after a run: how many were sent, and why it stopped early if it did.
+ report(label,{total,tried,sent,stopped}){
+  this.say(stopped?label+' stopped after '+tried+' of '+total+': '+stopped+' '+sent+' sent.':label+' finished: '+sent+' of '+total+' sent, '+(total-sent)+' not sent.');
+ }
  // Copies chosen posts into the same hand-off folder without turning on auto-sync.
  async sendSelected(ids){
   if(this.running||this.isBusy())throw Error('Wait for the current work to finish.');
@@ -60,17 +97,36 @@ export class ReferenceHandoff{
   try{await this.browser?.requireCapture?.();}catch(error){this.running=false;throw error;}
   this.finished=(async()=>{
    try{
-    for(const video of videos){
-     if(this.stopping)break;
-     const existing=this.rows().find(row=>row.code===video.id);
-     if(existing?.status==='Done')continue;
-     const record={...(existing||{}),code:video.id,url:video.url,status:'Incomplete',automaticRetryUsed:true,manual:true,attempts:existing?.attempts||0,files:existing?.files||[],caption:video.result?.title||video.title,postedAt:existing?.postedAt||null};
-     this.save(record);
-     try{await this.attempt(record,{manual:true});}catch(error){if(error.safetyStop||error.handoffStop)break;throw error;}
-    }
-   } finally { this.running=false; }
-  })().catch(()=>{});
+    const queue=videos.map(video=>({video,existing:this.rows().find(row=>row.code===video.id)})).filter(item=>item.existing?.status!=='Done').map(({video,existing})=>({...(existing||{}),code:video.id,url:video.url,status:'Incomplete',automaticRetryUsed:true,manual:true,attempts:existing?.attempts||0,files:existing?.files||[],caption:video.result?.title||video.title,postedAt:existing?.postedAt||null}));
+    // Mark every chosen post as waiting, so all of them show in the list straight away.
+    for(const record of queue)this.save({...record,reason:'Waiting for its turn.'});
+    this.report('Send',await this.runPosts(queue,{label:'Sending',manual:true}));
+   }catch(error){this.say('Send stopped: '+handoffReason(error));}
+   finally { this.running=false; }
+  })();
   return {message:'Sending '+videos.length+' post'+(videos.length===1?'':'s')+' to Personafy, one at a time. No AI calls.'};
  }
- async retry(id){if(!this.active()||this.running||this.isBusy())throw Error('Turn hand-off on and wait for current work to finish.');this.running=true;try{await this.browser?.requireCapture?.();for(const row of this.rows())if(row.status==='Done'&&!await this.good(row,{probe:false}))this.save({...row,status:'Incomplete',complete:false,reason:'The saved copy is missing or no longer opens.'});}catch(error){this.running=false;throw error;}const known=this.handledCodes();const rows=this.rows().filter(r=>(r.manual||!known.has(r.code))&&['Failed','Incomplete'].includes(r.status)&&(id==='all'||r.code===id)).slice(0,30);if(!rows.length){this.running=false;throw Error('No failed or incomplete hand-offs are ready to retry.');}this.finished=(async()=>{const known=await this.personafy();for(const row of rows){if(!this.active())break;if(known.has(row.code))continue;await this.attempt({...row,automaticRetryUsed:true});if(this.active())await this.wait(20000);}})().catch(()=>{}).finally(()=>{this.running=false;});return {message:'Retrying '+rows.length+' post(s), one at a time. No AI calls.'};}
+ // Retry is something you press, so it also clears an earlier Stop.
+ async retry(id){
+  if(!this.settings().enabled)throw Error('Turn the hand-off on, then retry.');
+  if(this.running||this.isBusy())throw Error('Wait for current work to finish, then retry.');
+  this.running=true;this.stopping=false;
+  let rows;
+  try{
+   await this.browser?.requireCapture?.();
+   for(const row of this.rows())if(row.status==='Done'&&!await this.good(row,{probe:false}))this.save({...row,status:'Incomplete',complete:false,reason:'The saved copy is missing or no longer opens.'});
+   const handled=this.handledCodes();
+   rows=this.rows().filter(r=>(r.manual||!handled.has(r.code))&&['Failed','Incomplete'].includes(r.status)&&(id==='all'||r.code===id)).slice(0,30);
+   if(!rows.length)throw Error('No failed or incomplete hand-offs are ready to retry.');
+  }catch(error){this.running=false;throw error;}
+  this.say('Retry is starting: '+rows.length+' post(s).');
+  this.finished=(async()=>{
+   // Posts you picked yourself are retried even if Personafy already has them. Only
+   // automatic ones need Personafy's list, to avoid downloading a copy it already has.
+   const known=rows.some(row=>!row.manual)?await this.personafy():new Set();
+   const skip=row=>!row.manual&&known.has(row.code)?'Personafy already has this post, so it was not downloaded again.':null;
+   this.report('Retry',await this.runPosts(rows.map(row=>({...row,automaticRetryUsed:true})),{label:'Retrying',skip}));
+  })().catch(error=>this.say('Retry stopped: '+handoffReason(error))).finally(()=>{this.running=false;});
+  return {message:'Retrying '+rows.length+' post(s), about one a minute. No AI calls.'};
+ }
 }

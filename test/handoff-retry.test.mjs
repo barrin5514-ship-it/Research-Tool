@@ -1,0 +1,174 @@
+// Retry must really retry, say what happened, go slowly, and name problems correctly.
+// Instagram, downloads and file checks are stand-ins; nothing here uses the network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LibraryStore } from '../src/store.mjs';
+import { ReferenceHandoff } from '../src/reference-handoff.mjs';
+import { acquireReference } from '../src/reference-acquisition.mjs';
+
+const url = code => 'https://www.instagram.com/p/' + code + '/';
+const MINUTE = 60_000;
+
+const goodDownload = async (job, { directory }) => {
+  const path = join(directory, 'one.source');
+  await writeFile(path, 'abc');
+  return { files: [{ path, position: 1 }], expected: 1, complete: true, method: 'fixture', meta: { caption: 'Caption' } };
+};
+
+// A hand-off with some posts already marked Failed. By default Personafy already
+// "has" every one of them, which is the situation on the owner's computer.
+async function setup(t, { codes = ['One', 'Two'], manual = true, inPersonafy = codes, acquire = goodDownload, browser = {} } = {}) {
+  const base = await mkdtemp(join(tmpdir(), 'research-retry-'));
+  const store = new LibraryStore(':memory:');
+  t.after(async () => { store.close(); await rm(base, { recursive: true, force: true }); });
+  const waits = [], tried = [];
+  const handoff = new ReferenceHandoff({
+    store, browser, root: join(base, 'handoff'),
+    audit: async () => ({ posts: inPersonafy.map(code => ({ code, good: false })), checkedAt: '2026-11-28T00:00:00Z' }),
+    wait: async ms => { waits.push(ms); },
+    validate: async () => ({ kind: 'image', extension: 'png', mime: 'image/png', bytes: 3, width: 1, height: 1, durationSeconds: null }),
+    acquire: async (job, options) => { tried.push(job.code); return acquire(job, options); },
+  });
+  store.setSetting('reference-handoff-handled', { codes: inPersonafy });
+  for (const code of codes) handoff.save({ code, url: url(code), status: 'Failed', manual, attempts: 1, files: [], reason: 'old reason' });
+  handoff.configure(true);
+  const statuses = () => Object.fromEntries(handoff.rows().map(r => [r.code, r.status]));
+  const retry = async (id = 'all') => { const reply = await handoff.retry(id); await handoff.finished; return reply; };
+  return { handoff, store, waits, tried, statuses, retry };
+}
+
+test('Retry really retries hand-picked posts, even ones Personafy already has', async t => {
+  const x = await setup(t);
+  await x.retry('all');
+  assert.deepEqual(x.tried, ['One', 'Two']);
+  assert.deepEqual(x.statuses(), { One: 'Done', Two: 'Done' });
+});
+
+test('the Retry button for one post retries that post', async t => {
+  const x = await setup(t);
+  await x.retry('Two');
+  assert.deepEqual(x.tried, ['Two']);
+});
+
+test('an automatic record Personafy already has is not downloaded, and says why', async t => {
+  const x = await setup(t, { codes: ['Auto'], manual: false, inPersonafy: [] });
+  // Personafy gains the post after the hand-off first failed.
+  x.handoff.audit = async () => ({ posts: [{ code: 'Auto', good: true }], checkedAt: '2026-11-28T00:00:00Z' });
+  await x.retry('all');
+  assert.deepEqual(x.tried, []);
+  assert.match(x.handoff.rows()[0].reason, /Personafy already has this post/);
+  assert.match(x.handoff.settings().message, /0 of 1/);
+});
+
+test('when a retry ends, the dashboard says what happened', async t => {
+  const x = await setup(t, { acquire: async (job, options) => { if (job.code === 'Two') throw Error('Download failed'); return goodDownload(job, options); } });
+  await x.retry('all');
+  assert.match(x.handoff.settings().message, /^Retry finished: 1 of 2 sent, 1 not sent\./);
+});
+
+test('posts are sent at a slow pace: a minute between posts, none after the last', async t => {
+  const x = await setup(t, { codes: ['One', 'Two', 'Three'] });
+  await x.retry('all');
+  assert.deepEqual(x.waits, [MINUTE, MINUTE]);
+});
+
+test('hand-picked sends are paced the same way', async t => {
+  const x = await setup(t);
+  await x.handoff.sendSelected(['One', 'Two'].map(code => { x.store.import([{ shortcode: code, url: url(code), title: code, collections: [] }]); return code; }));
+  await x.handoff.finished;
+  assert.deepEqual(x.waits, [MINUTE]);
+});
+
+test('inside one post there is a pause before the page is opened a second time', async t => {
+  const order = [];
+  const directory = await mkdtemp(join(tmpdir(), 'research-pause-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await acquireReference({ url: url('Pic') }, {
+    directory,
+    fetcher: async () => { throw Error('Cobalt is not running'); },
+    publicFetcher: async () => {},
+    pause: async () => { order.push('pause'); },
+    browser: {
+      referenceMetadata: async () => { order.push('read page'); return { mediaCount: 1, hasVideo: false }; },
+      capturePostImages: async () => { order.push('open page again'); return { mediaCount: 1, images: [{ bytes: Buffer.from('x') }] }; },
+    },
+  });
+  assert.deepEqual(order, ['read page', 'pause', 'open page again']);
+});
+
+test('the real hand-off asks for a 15 second pause inside each post', async t => {
+  const x = await setup(t, { codes: ['One'], acquire: async (job, options) => { await options.pause(); return goodDownload(job, options); } });
+  await x.retry('all');
+  assert.deepEqual(x.waits, [15_000]);
+});
+
+test('an Instagram warning stops the retry, keeps the rest untouched, and says what was seen', async t => {
+  const x = await setup(t, { codes: ['One', 'Two'], acquire: async () => { throw Object.assign(Error('Instagram access check.'), { safetyStop: true, signal: 'a password box (sign-in page)' }); } });
+  await x.retry('all');
+  assert.deepEqual(x.tried, ['One']);
+  assert.match(x.handoff.rows().find(r => r.code === 'One').reason, /password box \(sign-in page\)/);
+  assert.equal(x.handoff.rows().find(r => r.code === 'Two').reason, 'old reason');
+  assert.match(x.handoff.settings().message, /^Retry stopped after 1 of 2/);
+  assert.equal(x.handoff.settings().enabled, false);
+});
+
+test('three posts in a row with nothing saved stop the run', async t => {
+  const x = await setup(t, { codes: ['A01', 'A02', 'A03', 'A04'], acquire: async () => { throw Error('Download failed'); } });
+  await x.retry('all');
+  assert.deepEqual(x.tried, ['A01', 'A02', 'A03']);
+  assert.match(x.handoff.settings().message, /three posts in a row/i);
+});
+
+test('a busy or open sign-in browser is not reported as "sign-in required"', async t => {
+  // These are the tool's own browser messages. They mention sign-in, but Instagram said nothing.
+  for (const message of ['Close the Research Agent sign-in browser, then retry.', 'Research Agent browser is busy. Close its sign-in window before processing.']) {
+    const x = await setup(t, { codes: ['One'], acquire: async () => { throw Object.assign(Error(message), { code: 'BROWSER_BUSY' }); } });
+    await x.retry('all');
+    assert.match(x.handoff.rows()[0].reason, /own Instagram browser was open or busy/);
+    assert.doesNotMatch(x.handoff.rows()[0].reason, /sign-in is required/);
+  }
+});
+
+test('a post page that fails to load is not called an Instagram security warning', async () => {
+  const failing = message => acquireReference({ url: url('Pic') }, { directory: tmpdir(), publicFetcher: async () => {}, browser: { referenceMetadata: async () => { throw Error(message); } } });
+  await assert.rejects(failing('Saved page timed out.'), error => !error.safetyStop && /Saved page timed out/.test(error.message));
+  // Anything that looks like a login or limit is still treated as a warning.
+  await assert.rejects(failing('login'), error => error.safetyStop === true);
+});
+
+test('a real warning keeps the detail of what was seen', async () => {
+  const warned = Object.assign(Error('Instagram access check.'), { safetyStop: true, signal: 'a CAPTCHA' });
+  await assert.rejects(acquireReference({ url: url('Pic') }, { directory: tmpdir(), publicFetcher: async () => {}, browser: { referenceMetadata: async () => { throw warned; } } }), error => error.safetyStop && error.signal === 'a CAPTCHA');
+});
+
+test('Retry still works after Stop was pressed earlier', async t => {
+  const x = await setup(t, { codes: ['One'] });
+  x.handoff.stop();
+  await x.retry('all');
+  assert.deepEqual(x.tried, ['One']);
+});
+
+test('each kind of Instagram warning is named in plain words', async () => {
+  const { accessSignal } = await import('../src/saved-sync.mjs');
+  assert.match(accessSignal({ path: '/accounts/login/' }), /login or security-check page/);
+  assert.match(accessSignal({ password: true }), /password box/);
+  assert.match(accessSignal({ captcha: true }), /CAPTCHA/);
+  assert.match(accessSignal({ blocked: true }), /refused a request/);
+  assert.match(accessSignal({ dialog: true }), /pop-up/);
+  assert.equal(accessSignal({ path: '/p/abc/', text: 'A normal post' }), null);
+});
+
+test('a busy browser during image capture is passed on, not blamed on Instagram', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'research-busy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const busy = Object.assign(Error('Close the Research Agent sign-in browser, then retry.'), { code: 'BROWSER_BUSY' });
+  for (const hasVideo of [false, true]) {
+    await assert.rejects(acquireReference({ url: url('Pic') }, {
+      directory, publicFetcher: async () => {}, fetcher: async () => { throw Error('Cobalt is not running'); },
+      browser: { referenceMetadata: async () => ({ mediaCount: 1, hasVideo }), capturePostImages: async () => { throw busy; }, captureReference: async () => { throw busy; } },
+    }), error => error.code === 'BROWSER_BUSY');
+  }
+});

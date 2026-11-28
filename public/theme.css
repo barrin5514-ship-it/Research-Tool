@@ -925,3 +925,11 @@ html[data-theme="dark"] button:disabled {
 .reference-handoff-row .video-thumbnail, .reference-handoff-row .thumbnail-placeholder { width: 162px; height: 120px; }
 .personafy-pick-row .video-thumbnail, .destination-row .video-thumbnail, .reference-handoff-row .video-thumbnail { object-fit: cover; }
 .personafy-merged hr { border: 0; border-top: 1px solid rgba(140, 170, 255, .12); margin: 14px 0; }
+
+/* Hand-off list: filter bar and one coloured status word per post. */
+.handoff-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.handoff-badge { font-size: 10.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.handoff-sent { color: #7ee2a8; }
+.handoff-failed { color: #ff9d9d; }
+.handoff-incomplete { color: #ffd479; }
+.handoff-waiting, .handoff-sending-now { color: #9fd8ff; }
