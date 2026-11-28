@@ -1,6 +1,10 @@
 import {referenceRecorderScript} from './reference-recorder.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {collectSaved,syncWarning} from './saved-sync.mjs';
+// At most this many collections are opened in one sync, to keep Instagram page loads low.
+export const COLLECTION_LIMIT=20;
+// Lists the named collection tiles on the Saved page ("All posts" and "Audio" are not collections).
+const COLLECTION_TILES=`Array.from(document.querySelectorAll('a[href]')).map(a=>{try{const u=new URL(a.href);const m=u.origin===location.origin&&u.pathname.match(/^\\/[^/]+\\/saved\\/([^/]+)(?:\\/[^/]+)?\\/?$/);if(!m||m[1]==='all-posts'||m[1]==='audio')return null;const name=((a.innerText||'').split('\\n')[0].trim()||(a.getAttribute?.('aria-label')||'').trim()).replace(/\\s+/g,' ').slice(0,300);return {url:u.href,name};}catch{return null;}}).filter(Boolean)`;
 /** Read-only Saved grid: never opens a post, clicks controls, downloads or extracts credentials. */
 export async function readSavedPage({browserPath,profile,known,active,startBrowser,wait=delay,collection,limit=30,postUrl,captureVideo=false,captureThumbnail=false,captureImages=false}){
  const browser=await startBrowser({browserPath,profileDir:profile,args:[`--user-data-dir=${profile}`,'--headless=new','--no-first-run','--no-default-browser-check','--disable-sync','--autoplay-policy=user-gesture-required','about:blank']});
@@ -59,6 +63,37 @@ if(captureThumbnail){
  warning=await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim()})`);if(syncWarning({...warning,blocked}))throw Object.assign(Error('Instagram access check.'),{safetyStop:true});
  if(collection){const target=JSON.stringify(collection.trim().toLowerCase());let collectionUrl=null;for(let attempt=0;attempt<4&&!collectionUrl;attempt++){const check=await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim()})`);if(syncWarning({...check,blocked}))throw Object.assign(Error('Instagram access check.'),{safetyStop:true});collectionUrl=await evalPage(`Array.from(document.querySelectorAll('a[href]')).find(a=>{try{return new URL(a.href).origin===location.origin&&new URL(a.href).pathname.includes('/saved/')&&((a.innerText||'').split('\\n')[0].trim().toLowerCase()===${target}||(a.getAttribute('aria-label')||'').trim().toLowerCase()===${target})}catch{return false}})?.href||null`);if(!collectionUrl){await wait(4500);await evalPage('window.scrollBy(0,500)');}}if(!collectionUrl)throw Error('The reference saved collection could not be found.');await page('Page.navigate',{url:collectionUrl});await wait(4500);}
  const allPosts=await evalPage(`Array.from(document.querySelectorAll('a[href]')).map(a=>a.href).find(h=>{try{return new URL(h).origin===location.origin&&/\\/saved\\/all-posts\\/?$/.test(new URL(h).pathname)}catch{return false}})||null`);if(allPosts&&!collection){await page('Page.navigate',{url:allPosts});await wait(4500);}
- return await collectSaved({known,active,wait,limit,snapshot:async()=>({...await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim(),savedPage:/\\/saved(?:\\/|$)/.test(location.pathname),links:Array.from(document.querySelectorAll('main a[href]')).map(a=>a.href).filter(h=>/\\/(?:p|reels?)\\//.test(h)).slice(0,30)})`),blocked}),scroll:()=>evalPage('window.scrollBy(0,500)')});
+ // Reads the post grid on whatever Saved page is open. Same checks for every page.
+ const readGrid=options=>collectSaved({active,wait,snapshot:async()=>({...await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim(),savedPage:/\\/saved(?:\\/|$)/.test(location.pathname),links:Array.from(document.querySelectorAll('main a[href]')).map(a=>a.href).filter(h=>/\\/(?:p|reels?)\\//.test(h)).slice(0,30)})`),blocked}),scroll:()=>evalPage('window.scrollBy(0,500)'),...options});
+ const result=await readGrid({known,limit});
+ // The hand-off already knows its collection. Normal sync asks which collections the new posts are in.
+ if(collection||!result.items.length||!active())return result;
+ return {...result,...await labelCollections(result.items,saved)};
+ // Records on each new post the name of every Saved collection that contains it.
+ async function labelCollections(items,savedUrl){
+  const pending=new Map(items.map(item=>[item.shortcode,item]));
+  await page('Page.navigate',{url:savedUrl});await wait(4500);
+  // Find the collection tiles. Instagram loads them as you scroll, so look until two looks add nothing.
+  const tiles=new Map();let quiet=0;
+  for(let attempt=0;attempt<8&&quiet<2&&active();attempt++){
+   const check=await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim()})`);
+   if(syncWarning({...check,blocked}))throw Object.assign(Error('Instagram access check.'),{safetyStop:true});
+   const before=tiles.size;
+   for(const tile of await evalPage(COLLECTION_TILES)||[])if(!tiles.has(tile.url))tiles.set(tile.url,tile.name);
+   quiet=tiles.size>before?0:quiet+1;
+   if(quiet<2){await evalPage('window.scrollBy(0,500)');await wait(4500);}
+  }
+  const named=[...tiles].filter(([,name])=>name);
+  let collectionsChecked=0;
+  for(const [url,name] of named.slice(0,COLLECTION_LIMIT)){
+   if(!active())break;
+   await page('Page.navigate',{url});await wait(4500);
+   // Newest saves come first, so stop at the first post that is not one of the new ones.
+   const found=await readGrid({known:id=>!pending.has(id),limit:pending.size});
+   for(const match of found.items){const item=pending.get(match.shortcode);if(!item.collections.includes(name))item.collections.push(name);}
+   collectionsChecked++;
+  }
+  return {collectionsChecked,collectionsSkipped:tiles.size-collectionsChecked};
+ }
  }finally{remove();await browser.stop();}
 }
