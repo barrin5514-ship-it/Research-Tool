@@ -15,6 +15,7 @@ import { ResearchQueue } from '../src/queue.mjs';
 import { createApp } from '../src/server.mjs';
 import { acquireReference } from '../src/reference-acquisition.mjs';
 import { fileHash } from '../src/reference-media.mjs';
+import { cdn } from './fixtures/instagram-post.mjs';
 
 const run = promisify(execFile);
 const postUrl = code => 'https://www.instagram.com/p/' + code + '/';
@@ -30,11 +31,20 @@ async function dashboard(t, { images = 1, expected = images, video = false, befo
   if (video) await run('ffmpeg', ['-nostdin', '-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=64x64:r=5', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-threads', '1', '-y', mp4], { windowsHide: true, timeout: 15000 });
   const picture = await readFile(png);
   const clip = video ? await readFile(mp4) : null;
+  // Instagram's own item list: "expected" items. Only the first "images" can be downloaded.
+  const items = Array.from({ length: video ? 1 : expected }, (_, index) => ({
+    position: index + 1, kind: video ? 'video' : 'image', url: cdn(`item-${index + 1}`), hasAudio: false,
+  }));
+  const publicFetcher = async address => {
+    await beforeImages();
+    const position = items.findIndex(item => item.url === address) + 1;
+    const bytes = video ? clip : position && position <= images ? picture : null;
+    return bytes ? { status: 200, headers: {}, bytes } : { status: 404, headers: {}, bytes: Buffer.alloc(0) };
+  };
   const browserSession = {
     status: async () => ({ available: true, ownerConfirmed: true, windowOpen: false }),
-    referenceMetadata: async () => ({ caption: 'Real caption', postedAt: '2026-11-20T12:00:00Z', mediaCount: expected, hasVideo: video, imageUrls: [] }),
-    capturePostImages: async () => { await beforeImages(); return { mediaCount: expected, images: Array.from({ length: images }, () => ({ bytes: picture })) }; },
-    captureReference: async () => ({ kind: 'video', partial: false, bytes: clip, expectedMs: 1000, durationMs: 1000 }),
+    referenceMetadata: async () => ({ caption: 'Real caption', postedAt: '2026-11-20T12:00:00Z', itemList: { itemCount: items.length, items }, hasVideo: video, imageUrls: [] }),
+    captureReference: async () => { throw Error('A full browser recording was unavailable.'); },
   };
   const store = new LibraryStore(':memory:');
   const queue = new ResearchQueue(store, async () => ({ status: 'needs_analysis', result: {} }));
@@ -44,8 +54,9 @@ async function dashboard(t, { images = 1, expected = images, video = false, befo
       root,
       audit: async () => ({ database: 'fixture', mediaRoot: 'fixture', posts: [], checkedAt: '2026-11-27T00:00:00Z' }),
       wait: async () => {},
-      // The real download engine, with Cobalt switched off so no network is touched.
-      acquire: (job, options) => acquireReference(job, { ...options, fetcher: async () => { throw Error('Cobalt is not running'); } }),
+      // The real download engine, with a pretend media server and Cobalt switched off,
+      // so no network is touched.
+      acquire: (job, options) => acquireReference(job, { ...options, publicFetcher, fetcher: async () => { throw Error('Cobalt is not running'); } }),
     },
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));

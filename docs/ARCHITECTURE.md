@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 2026-11-27. A local dashboard that collects saved Instagram posts, analyzes the ones you choose, and hands chosen media to Personafy.
+Last updated: 2026-11-28. A local dashboard that collects saved Instagram posts, analyzes the ones you choose, and hands chosen media to Personafy.
 
 ```mermaid
 flowchart LR
@@ -33,7 +33,7 @@ flowchart LR
 | Analysis | `src/deepseek.mjs` (default), `src/research.mjs` (optional local), `src/evidence-research.mjs` |
 | Project plans and claim checks | `src/project-apply.mjs`, `src/project-combinations.mjs`, `src/project-rechecks.mjs`, `src/claim-check.mjs` |
 | Wishlist | `src/wishlist.mjs`, `src/brave.mjs` |
-| Personafy hand-off | `public/handoff-view.mjs`, `src/reference-handoff.mjs`, `src/reference-acquisition.mjs`, `src/reference-media.mjs` |
+| Personafy hand-off | `public/handoff-view.mjs`, `src/reference-handoff.mjs`, `src/reference-acquisition.mjs`, `src/instagram-post-data.mjs`, `src/reference-media.mjs` |
 | Signed-in browser and Personafy helpers | `src/browser-fallback.mjs`, `src/personafy-capture.mjs` |
 
 ## How the main jobs work
@@ -44,7 +44,7 @@ flowchart LR
 
 **Batches.** 3, 5, 10 or 25 videos, or one chosen post, run one at a time with at least 20 seconds after each. Excluded collections are skipped. See `docs/DEEPSEEK.md` for what is sent and when frames are included.
 
-**Hand-off.** Real photo and video files go to the hand-off folder, about one post a minute. It runs for posts you pick, when you press Retry, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
+**Hand-off.** Real photo and video files go to the hand-off folder, about one post a minute. A post is Done only when the files match the item list in Instagram's own data for that post. It runs for posts you pick, when you press Retry, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
 
 ## Boundaries
 
@@ -76,8 +76,10 @@ There is no MCP bridge in this project as of 2026-11-27: no `mcp-server/` folder
 - Collection labelling assumes Instagram lists the newest saves first in each collection. If an older post sits above a new one, the new one stays Unassigned. Collections beyond the first 20 are not checked, and the sync message says so. Posts synced before 2026-11-27 are not relabelled.
 - Sync stops at the first known post. A reference post imported by the hand-off earlier in the same run counts as known, so new saves listed after it in All posts are not read.
 - Nothing runs while the server is stopped, and it does not wake the laptop.
-- Personafy's current importer downloads from the link instead of using the handed-off files.
-- Browser video capture is a recording. Posts whose completeness cannot be confirmed stay Incomplete.
+- Personafy's importer uses the handed-off files and downloads from the link only when they cannot be used. It trusts Done and does not re-check a post against Instagram.
+- A hand-off depends on the item data inside Instagram's post page. Without it, nothing is accepted.
+- A screen recording is used only for a single video whose file could not be downloaded.
+- Records marked Done before the 2026-11-28 capture fix are not re-checked until they are sent or retried.
 - Analysis can be wrong. Speech and text reading are imperfect, and only sampled frames are seen. Claim checks are limited to the pages found.
 - The dashboard loads the whole library at once; a very large library would need paging.
 - Import supports known export formats. There is no automatic export discovery, and old posts are not deleted when a later export omits them.

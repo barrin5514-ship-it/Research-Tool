@@ -1,5 +1,22 @@
 import {writeFile} from 'node:fs/promises';import {join} from 'node:path';import {loadPersonafyModule} from './personafy-capture.mjs';import {normalizePastedPostUrl} from './importer.mjs';
-const MAX=80*1024*1024;
+const MAX=80*1024*1024,PICTURE_MAX=15*1024*1024;
+const NO_COUNT='Instagram did not say how many items this post has, so nothing could be confirmed.';
+// Tells a picture from a video by the first bytes of the file, not by its name or label.
+export function fileKind(bytes){
+ if(!bytes||bytes.length<12)return null;
+ const head=Buffer.from(bytes.subarray(0,12)),text=head.toString('latin1');
+ if(head[0]===0xff&&head[1]===0xd8&&head[2]===0xff)return 'image'; // JPEG
+ if(text.startsWith('\x89PNG')||text.startsWith('GIF8')||text.startsWith('BM'))return 'image';
+ if(text.startsWith('RIFF')&&text.slice(8)==='WEBP')return 'image';
+ // MP4-style files: a few brands are really still pictures (AVIF, HEIC).
+ if(text.slice(4,8)==='ftyp')return /^(avif|avis|heic|heix|mif1|msf1)$/.test(text.slice(8))?'image':'video';
+ if(head[0]===0x1a&&head[1]===0x45&&head[2]===0xdf&&head[3]===0xa3)return 'video'; // WebM
+ return null;
+}
+// Plain words for a file that is not the kind Instagram lists.
+const wrongKind=(item,got)=>item.kind==='video'
+ ?'Item '+item.position+' is a video on Instagram, but '+(got==='image'?'a still picture':'something else')+' came back, so it was not saved.'
+ :'Item '+item.position+' is a picture on Instagram, but a different kind of file came back, so it was not saved.';
 // A real warning. "signal" says in plain words what set it off.
 const stop=signal=>Object.assign(Error('Instagram requires a login, warning or rate-limit check. Hand-off is off.'),{safetyStop:true,signal});
 async function bounded(response,limit){if(!response.ok){if([401,403,429].includes(response.status))throw stop('a download was refused (401, 403 or 429)');throw Error('The download was refused.');}if(Number(response.headers.get('content-length'))>limit)throw Error('The media exceeds the size limit.');const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error('The media exceeds the size limit.');chunks.push(chunk);}if(!size)throw Error('The download was empty.');return Buffer.concat(chunks);}
@@ -13,49 +30,80 @@ export async function acquireReference(job,{directory,browser,fetcher=fetch,publ
  // 3. Wording that suggests a login or limit is still treated as a warning, to be careful.
  if(/log ?in|sign[- ]?in|captcha|challenge|checkpoint|security|rate.?limit|too many requests/i.test(detail))throw stop('a login or limit message');
  // 4. Anything else is an ordinary page problem for this one post.
- throw Error('Instagram did not load the post page: '+(detail||'no reason was given'));}if(!active())throw Error('Hand-off was turned off.');publicFetcher??=(await loadPersonafyModule('public-fetch.ts')).publicFetch;const files=[];let expected=null,complete=false,method='cobalt',reason=null;
- const remote=async(url,path,limit=MAX)=>{const result=await publicFetcher(url,{maxBytes:limit,timeoutMs:90000,headers:{accept:'image/*,video/*,application/octet-stream'}});if([401,403,429].includes(result.status))throw stop('a media server refused the download (401, 403 or 429)');if(Number(result.headers?.['content-length'])>result.bytes?.length)throw Error('The media download was incomplete.');if(result.status!==200||!result.bytes?.length)throw Error('The public media download was refused.');await writeFile(path,result.bytes,{flag:'wx'});};
- try{const response=await fetcher('http://127.0.0.1:9100/',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify({url:source.url,downloadMode:'auto',videoQuality:'1080',filenameStyle:'basic',alwaysProxy:false})});const payload=JSON.parse((await bounded(response,65536)).toString('utf8'));if(payload.status==='error'){if(/rate|login|challenge|captcha|forbidden/i.test(payload.error?.code||''))throw stop('the Cobalt downloader reported a login or rate limit');throw Error('Cobalt could not download this post.');}const items=payload.status==='picker'?payload.picker:typeof payload.url==='string'?[{url:payload.url}]:[];if(!Array.isArray(items)||!items.length||items.length>20)throw Error('Cobalt did not supply a supported complete media list.');expected=Math.max(items.length,meta.mediaCount||0);for(let i=0;i<items.length;i++){if(!active())throw Error('Hand-off was turned off.');const item=items[i],path=join(directory,'pending-'+i+'.source');try{const url=new URL(item.url);if(url.origin==='http://127.0.0.1:9100'){if(url.username||url.password||!/^\/tunnel(?:\/|$)/.test(url.pathname))throw Error('The local media address was unsafe.');await writeFile(path,await bounded(await fetcher(url.href,{redirect:'error',signal:AbortSignal.timeout(90000)}),MAX),{flag:'wx'});}else{if(url.protocol!=='https:'||url.username||url.password||url.port&&url.port!=='443')throw Error('The public media address was unsafe.');await remote(url.href,path,item.type==='photo'?15*1024*1024:MAX);}files.push({path,position:i+1,full:true});}catch(error){if(error.safetyStop)throw error;reason='One or more media items could not be downloaded.';}}
- complete=files.length===expected;return {files,expected,complete,method,meta,reason};
- }catch(error){if(error.safetyStop)throw error;if(files.length)return {files,expected,complete:false,method,meta,reason:'Only part of the post was downloaded.'};}
- if(!active())throw Error('Hand-off was turned off.');if(!meta.hasVideo){
-   // Photos and carousels are saved as the post's own image files, not as video recordings.
-   try{
-     await pause();if(!active())throw Error('Hand-off was turned off.');
-     const captured=await browser.capturePostImages(source.url);
-     expected=Math.max(Number(captured.mediaCount)||0,captured.images.length);
-     const images=[];
-     for(let index=0;index<captured.images.length;index++){
-       if(!active())throw Error('Hand-off was turned off.');
-       const image=captured.images[index],path=join(directory,'image-'+(index+1)+'.source');
-       await writeFile(path,image.bytes,{flag:'wx'});
-       images.push({path,position:index+1,full:true});
-     }
-     files.push(...images);
-     complete=Boolean(expected&&files.length===expected);
-     return {files,expected,complete,method:'signed_in_post_images',meta,reason:complete?null:'The full number of post images could not be confirmed.'};
-   }catch(error){if(error.safetyStop||error.handoffStop||error.code==='BROWSER_BUSY')throw error;return {files,expected:meta.mediaCount||null,complete:false,method:'photo_images',meta,reason:'Instagram did not expose the full image files for this photo post.'};}
-  }
- if(!meta.hasVideo&&meta.imageUrls?.length){expected=meta.mediaCount||null;method='signed_in_page_images';for(let i=0;i<Math.min(20,meta.imageUrls.length);i++){if(!active())break;const path=join(directory,'browser-'+i+'.source');try{await remote(meta.imageUrls[i],path,15*1024*1024);files.push({path,position:i+1,full:true});}catch(error){if(error.safetyStop)throw error;reason='One or more page images could not be downloaded.';}}return {files,expected,complete:Boolean(expected&&files.length===expected),method,meta,reason:reason||(!expected?'The full number of images could not be confirmed.':null)};}
+ throw Error('Instagram did not load the post page: '+(detail||'no reason was given'));}
+ if(!active())throw Error('Hand-off was turned off.');
+
+ // 1. How many items there are, and what kind, comes only from Instagram's own list.
+ // The number of files we happen to collect is never used as the expected total.
+ const list=meta?.itemList;
+ if(!list?.items?.length)return {files:[],expected:null,complete:false,method:'instagram_item_list',meta,reason:NO_COUNT};
+ const expected=list.items.length;
+ const kinds=Object.fromEntries(list.items.map(item=>[item.position,item.kind]));
+ const answer=(files,method,extra={})=>({files,expected,kinds,complete:files.length===expected,method,meta,reason:null,...extra});
+ const stillOn=()=>{if(!active())throw Error('Hand-off was turned off.');};
+ publicFetcher??=(await loadPersonafyModule('public-fetch.ts')).publicFetch;
+ const download=async(url,limit)=>{const result=await publicFetcher(url,{maxBytes:limit,timeoutMs:90000,headers:{accept:'image/*,video/*,application/octet-stream'}});if([401,403,429].includes(result.status))throw stop('a media server refused the download (401, 403 or 429)');if(Number(result.headers?.['content-length'])>result.bytes?.length)throw Error('The media download was incomplete.');if(result.status!==200||!result.bytes?.length)throw Error('The public media download was refused.');return result.bytes;};
+
+ // 2. Download exactly the files Instagram lists for this post. Pictures belonging to
+ // other posts are never looked at, because nothing is collected from the page itself.
+ const own=[],problems=[];
+ for(const item of list.items){
+  stillOn();
+  const name=item.kind==='video'?'video':'picture';
+  if(!item.url){problems.push('Instagram gave no file address for the '+name+' (item '+item.position+').');continue;}
+  try{
+   const bytes=await download(item.url,item.kind==='video'?MAX:PICTURE_MAX);
+   // A video's cover picture must never stand in for the video.
+   if(fileKind(bytes)!==item.kind){problems.push(wrongKind(item,fileKind(bytes)));continue;}
+   const path=join(directory,'own-'+item.position+'.source');
+   await writeFile(path,bytes,{flag:'wx'});
+   own.push({path,position:item.position,full:true});
+  }catch(error){if(error.safetyStop)throw error;problems.push('The '+name+' (item '+item.position+') could not be downloaded.');}
+ }
+ if(own.length===expected)return answer(own,'instagram_post_files');
+
+ // 3. Cobalt on this computer, if it is running. Its answer is used only when the
+ // number of items and the kind of every file match Instagram's list.
+ stillOn();
  try{
-   await pause();if(!active())throw Error('Hand-off was turned off.');
-   const media=await browser.captureReference(source.url);if(!media.bytes?.length||media.bytes.length>MAX)throw Error('The browser returned no usable media.');const path=join(directory,'browser-capture.source');await writeFile(path,media.bytes,{flag:'wx'});const full=media.kind==='video'&&!media.partial&&Number.isFinite(media.expectedMs)&&media.expectedMs>0&&Math.abs((media.durationMs||0)-media.expectedMs)<=Math.max(100,media.expectedMs*.02)&&meta.mediaCount===1;return {files:[{path,position:1,full}],expected:meta.mediaCount||1,complete:full,method:'signed_in_browser_capture',meta,expectedMs:media.expectedMs,reason:full?null:media.kind==='image'?'The browser supplied a preview, not a confirmed full image.':'The full video length or carousel could not be confirmed.'};
+  const response=await fetcher('http://127.0.0.1:9100/',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify({url:source.url,downloadMode:'auto',videoQuality:'1080',filenameStyle:'basic',alwaysProxy:false})});
+  const payload=JSON.parse((await bounded(response,65536)).toString('utf8'));
+  if(payload.status==='error'){if(/rate|login|challenge|captcha|forbidden/i.test(payload.error?.code||''))throw stop('the Cobalt downloader reported a login or rate limit');throw Error('Cobalt could not download this post.');}
+  const items=payload.status==='picker'?payload.picker:typeof payload.url==='string'?[{url:payload.url}]:[];
+  if(!Array.isArray(items)||items.length!==expected){problems.push('Cobalt returned '+(items?.length||0)+' item(s), but Instagram says this post has '+expected+'.');}
+  else{
+   const files=[];
+   for(const [index,item] of items.entries()){
+    stillOn();
+    const wanted=list.items[index],url=new URL(item.url);let bytes;
+    if(url.origin==='http://127.0.0.1:9100'){if(url.username||url.password||!/^\/tunnel(?:\/|$)/.test(url.pathname))throw Error('The local media address was unsafe.');bytes=await bounded(await fetcher(url.href,{redirect:'error',signal:AbortSignal.timeout(90000)}),MAX);}
+    else{if(url.protocol!=='https:'||url.username||url.password||url.port&&url.port!=='443')throw Error('The public media address was unsafe.');bytes=await download(url.href,wanted.kind==='video'?MAX:PICTURE_MAX);}
+    if(fileKind(bytes)!==wanted.kind){problems.push(wrongKind(wanted,fileKind(bytes)));break;}
+    const path=join(directory,'cobalt-'+wanted.position+'.source');
+    await writeFile(path,bytes,{flag:'wx'});
+    files.push({path,position:wanted.position,full:true});
+   }
+   if(files.length===expected)return answer(files,'cobalt');
+  }
+ }catch(error){if(error.safetyStop)throw error;}
+
+ // 4. A screen recording can only stand for a post that is one single video.
+ if(expected===1&&list.items[0].kind==='video'){
+  try{
+   await pause();stillOn();
+   const media=await browser.captureReference(source.url);
+   if(media.kind!=='video'||!media.bytes?.length||media.bytes.length>MAX||fileKind(media.bytes)!=='video')problems.push('The recording did not produce a video, so nothing was saved from it.');
+   else{
+    const path=join(directory,'browser-capture.source');await writeFile(path,media.bytes,{flag:'wx'});
+    const full=!media.partial&&Number.isFinite(media.expectedMs)&&media.expectedMs>0&&Math.abs((media.durationMs||0)-media.expectedMs)<=Math.max(100,media.expectedMs*.02);
+    return answer([{path,position:1,full}],'signed_in_browser_capture',{complete:full,expectedMs:media.expectedMs,reason:full?null:'The full video length could not be confirmed.'});
+   }
   }catch(error){
-   // A busy browser is our own problem, so pass it on unchanged.
-   if(error.safetyStop||error.handoffStop||error.code==='BROWSER_BUSY')throw error;
-   // Some photo pages expose a feed video, so the recording path can fail even though the post images are available.
-   try{
-     await pause();if(!active())throw Error('Hand-off was turned off.');
-     const captured=await browser.capturePostImages(source.url);
-     expected=Math.max(Number(captured.mediaCount)||0,captured.images.length);
-     const images=[];
-     for(let index=0;index<captured.images.length;index++){
-       if(!active())throw Error('Hand-off was turned off.');
-       const image=captured.images[index],path=join(directory,'fallback-image-'+(index+1)+'.source');
-       await writeFile(path,image.bytes,{flag:'wx'});
-       images.push({path,position:index+1,full:true});
-     }
-     if(images.length){files.push(...images);complete=Boolean(expected&&files.length===expected);return {files,expected,complete,method:'signed_in_post_images',meta,reason:complete?null:'The full number of post images could not be confirmed.'};}
-   }catch(fallback){if(fallback.safetyStop||fallback.handoffStop)throw fallback;}
-   throw error;
-  }}
+   // A warning, a busy browser or a missing helper is not a problem with this post.
+   if(error.safetyStop||error.handoffStop||error.dependencyMissing||error.code==='BROWSER_BUSY'||/sign-in browser|browser is busy/i.test(error.message||''))throw error;
+   problems.push('The video could not be recorded.');
+  }
+ }
+ // Not complete. Keep only files that are listed for this post, and say what is missing.
+ return answer(own,'instagram_post_files',{complete:false,reason:'Saved '+own.length+' of '+expected+' item'+(expected===1?'':'s')+'. '+[...new Set(problems)].slice(0,2).join(' ')});
+}

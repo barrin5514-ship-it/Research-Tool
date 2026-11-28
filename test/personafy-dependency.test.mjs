@@ -67,7 +67,7 @@ test('missing files: every browser feature fails with the same plain explanation
   const calls = [
     () => session.connect(), () => session.confirm(), () => session.requireCapture(),
     () => session.collectSaved({ known: () => false, active: () => true }),
-    () => session.referenceMetadata(url), () => session.capturePostImages(url),
+    () => session.referenceMetadata(url),
     () => session.captureReference(url), () => session.postPreview(url),
     () => session.acquire({ job: { url }, attemptPath: '.', inputPath: 'x' }),
   ];

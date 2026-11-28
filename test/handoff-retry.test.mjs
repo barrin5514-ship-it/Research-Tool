@@ -82,6 +82,9 @@ test('hand-picked sends are paced the same way', async t => {
   assert.deepEqual(x.waits, [MINUTE]);
 });
 
+// A post that Instagram lists as one video.
+const oneVideo = { itemList: { itemCount: 1, items: [{ position: 1, kind: 'video', url: null, hasAudio: false }] }, hasVideo: true };
+
 test('inside one post there is a pause before the page is opened a second time', async t => {
   const order = [];
   const directory = await mkdtemp(join(tmpdir(), 'research-pause-'));
@@ -89,11 +92,12 @@ test('inside one post there is a pause before the page is opened a second time',
   await acquireReference({ url: url('Pic') }, {
     directory,
     fetcher: async () => { throw Error('Cobalt is not running'); },
-    publicFetcher: async () => {},
+    // The video cannot be downloaded, so the page has to be opened again to record it.
+    publicFetcher: async () => ({ status: 404, headers: {}, bytes: Buffer.alloc(0) }),
     pause: async () => { order.push('pause'); },
     browser: {
-      referenceMetadata: async () => { order.push('read page'); return { mediaCount: 1, hasVideo: false }; },
-      capturePostImages: async () => { order.push('open page again'); return { mediaCount: 1, images: [{ bytes: Buffer.from('x') }] }; },
+      referenceMetadata: async () => { order.push('read page'); return oneVideo; },
+      captureReference: async () => { order.push('open page again'); return { kind: 'video', partial: true, bytes: Buffer.alloc(0) }; },
     },
   });
   assert.deepEqual(order, ['read page', 'pause', 'open page again']);
@@ -161,14 +165,12 @@ test('each kind of Instagram warning is named in plain words', async () => {
   assert.equal(accessSignal({ path: '/p/abc/', text: 'A normal post' }), null);
 });
 
-test('a busy browser during image capture is passed on, not blamed on Instagram', async t => {
+test('a busy browser during a video recording is passed on, not blamed on Instagram', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'research-busy-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const busy = Object.assign(Error('Close the Research Agent sign-in browser, then retry.'), { code: 'BROWSER_BUSY' });
-  for (const hasVideo of [false, true]) {
-    await assert.rejects(acquireReference({ url: url('Pic') }, {
-      directory, publicFetcher: async () => {}, fetcher: async () => { throw Error('Cobalt is not running'); },
-      browser: { referenceMetadata: async () => ({ mediaCount: 1, hasVideo }), capturePostImages: async () => { throw busy; }, captureReference: async () => { throw busy; } },
-    }), error => error.code === 'BROWSER_BUSY');
-  }
+  await assert.rejects(acquireReference({ url: url('Pic') }, {
+    directory, publicFetcher: async () => ({ status: 404, headers: {}, bytes: Buffer.alloc(0) }), fetcher: async () => { throw Error('Cobalt is not running'); },
+    browser: { referenceMetadata: async () => oneVideo, captureReference: async () => { throw busy; } },
+  }), error => error.code === 'BROWSER_BUSY');
 });

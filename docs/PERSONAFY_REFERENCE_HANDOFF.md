@@ -56,8 +56,8 @@ Both index files are UTF-8 JSON with `"schemaVersion": 2`. The number is set onc
 | `caption`, `captionSource`, `postedAt` | What Instagram showed. Unknown captions are empty and unknown dates are `null`. A hand-picked send that fails early may hold the library title as `caption`. |
 | `postType` | `photo`, `video`, `carousel`, or `null` if nothing was saved. |
 | `savedAt` | When the hand-off finished here. It is not the publication date. |
-| `method` | How the files were obtained, for example `cobalt`, `signed_in_post_images`, `signed_in_page_images`, `signed_in_browser_capture` or `photo_images`. |
-| `expectedItems` | How many media items the post should have. |
+| `method` | How the files were obtained: `instagram_post_files`, `cobalt` or `signed_in_browser_capture`. `instagram_item_list` means Instagram gave no item list. Records written before the 2026-11-28 capture fix can show `signed_in_post_images`, `signed_in_page_images` or `photo_images`. |
+| `expectedItems` | How many items Instagram's own post data lists. `null` when unknown. |
 | `files` | One entry per saved file (below). |
 | `attempts`, `lastAttempt`, `automaticRetryUsed`, `manual` | Retry history. `manual` is present for hand-picked posts. |
 
@@ -75,7 +75,8 @@ The number was kept at 2 because version numbers should not go backwards, and th
 
 ## Done and Incomplete
 
-- **Done:** every expected item is saved. Each file opened with FFprobe, decoded completely with FFmpeg, and has a recorded size and SHA-256. A video recording must also match the expected length.
+- **Done:** the saved files match the item list in Instagram's own data for that post: the same number of items, with a video wherever Instagram lists a video. The number of files collected is never used as the expected total. Each file also opened with FFprobe, decoded completely with FFmpeg, and has a recorded size and SHA-256. A video recording must also match the expected length.
+- **Records marked Done before the 2026-11-28 capture fix** were accepted by an older check that could pass a cover picture, a still in place of a video, or pictures from other posts. A record is only checked again when it is sent or retried.
 - **Incomplete:** some media was saved or a photo post was found, but completeness could not be confirmed. A post also shows this while being prepared, or when a Done copy later fails a check.
 - **Failed:** no usable media could be saved. Sign-in and security stops are included.
 
@@ -100,7 +101,7 @@ A post that fails becomes Incomplete in both indexes. A complete, untouched send
 
 **Retry** (one post) and **Retry all not sent** need the automatic switch on and handle at most 30 posts. A post you picked yourself is retried even if Personafy already has it. An automatic record is not downloaded again if Personafy has it, and its reason says so. Pressing Retry also clears an earlier **Stop sending**.
 
-Every hand-off, including hand-picked sends and retries, goes at a slow pace: **one minute between posts**, **15 seconds** before a post's page is opened a second time, and 3 seconds between carousel slides. This lowers the rate of requests. It does not make automated access invisible or risk-free.
+Every hand-off, including hand-picked sends and retries, goes at a slow pace: **one minute between posts**, and **15 seconds** before a post's page is opened a second time (only to record a single video). This lowers the rate of requests. It does not make automated access invisible or risk-free.
 
 A run stops at the first Instagram warning, when the tool's own browser is busy, or after **three posts in a row save nothing**. The line above the list shows progress, then how many were sent and why a run stopped.
 
@@ -114,12 +115,21 @@ A login, CAPTCHA, security warning or rate limit stops the run and turns off bot
 
 ## How media is obtained
 
-1. **Cobalt** on this computer (`127.0.0.1:9100`), if it is running.
-2. Otherwise, the Research Tool's own signed-in browser: full post images for photos and carousels, or a recording of the video element. A recording is not the original download. It is limited to 90 seconds and never captures the desktop or microphone.
+The signed-in research browser loads the post's page **once**. The page carries Instagram's own data about that post: how many items it has, whether each is a picture or a video, and the address of each item's file. `src/instagram-post-data.mjs` reads only that post's entry. If it is missing, or a carousel's stated count differs from the items it lists, **nothing is accepted**.
+
+Then, in this order:
+
+1. **Instagram's listed files.** Exactly those addresses are downloaded, without cookies, from Instagram's media servers. Pictures are never collected from the page itself, so suggested posts and profile pictures cannot get in. A video comes from its video file, never from its cover picture.
+2. **Cobalt** on this computer (`127.0.0.1:9100`), if it is running. Its answer is used only when the number of items and the kind of every file match Instagram's list.
+3. **A screen recording**, only for a post that is one single video. It must cover the full length. A recording is not the original download. It is limited to 90 seconds and never captures the desktop or microphone.
+
+A file whose first bytes do not match the listed kind is refused, and the hand-off checks the kind again after FFprobe opens the file. When items are missing, the post is Incomplete (or Failed when nothing was saved) and the reason says what is missing.
 
 The browser profile is `.research-data/browser-profiles/instagram`. Sign in yourself, close that window, and confirm on the dashboard.
 
-Limits: 80 MB per file, 15 MB per public image, 20 items per post, 8192 pixels per side and about 16.7 million pixels, and 180 seconds to decode. Files must be regular files, never links. Anything unconfirmed stays Incomplete.
+Limits: 80 MB per file, 15 MB per picture, 20 items per post, 8192 pixels per side and about 16.7 million pixels, and 180 seconds to decode. Files must be regular files, never links.
+
+This depends on the shape of Instagram's page data. If Instagram changes it, posts will fail with "Instagram did not say how many items this post has" instead of being guessed.
 
 These features borrow capture files from the Personafy project, read-only. If they are unavailable, the dashboard still starts and says which file is missing. See `docs/ARCHITECTURE.md`.
 
@@ -135,7 +145,17 @@ Before each automatic run, Personafy's database is opened **read-only** to learn
 
 ### What Personafy does today
 
-On 2026-11-27, Personafy's importer was read without running or changing it (`/api/research-import` in `src/server/application-server.ts`). **It does not follow steps 2 to 4 yet.** It reads only the master index, takes Done entries, and **downloads each post again from `sourceUrl`**. It does not read the media files or per-post indexes, and it does not check `schemaVersion`. Making Personafy use the supplied files is a change in the Personafy project. This repository cannot guarantee how that project behaves in the future.
+Personafy's importer **uses the handed-off files** (changed on 2026-11-27). This was read from its code on 2026-11-28, without running or changing it: `/api/research-import` in `src/server/application-server.ts` and `src/domain/research-handoff.ts`.
+
+- It reads the master index and takes only `Done` entries.
+- It skips a post it already saved earlier from the link.
+- It opens the post's `index.json` and requires `schemaVersion` 2, `Done`, `complete`, the same post code, and as many files as `expectedItems`. Each file must be a regular file inside that post's folder, of an accepted type, with the recorded size and SHA-256.
+- It imports those files. WebP, GIF and BMP pictures are converted to PNG first.
+- It downloads from the link **only as a fallback**, when the handed-off files cannot be used and nothing from that post is in Personafy yet.
+- It remembers each imported position. A position already imported is **not replaced** when this tool later saves a corrected file there. It can come in again only after that item is deleted in Personafy.
+- It runs its own arrival checks and tags each new item as passed or held. It approves and generates nothing.
+
+Personafy cannot tell whether a `Done` post really matches Instagram. That check happens only here. A later change in the Personafy project could change this behavior.
 
 ## Retired converter
 
