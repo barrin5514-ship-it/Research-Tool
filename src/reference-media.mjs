@@ -1,5 +1,9 @@
 import {createReadStream} from 'node:fs';
 import {execFile} from 'node:child_process';import {promisify} from 'node:util';import {lstat,realpath,mkdir,readFile,writeFile,rename,unlink} from 'node:fs/promises';import {resolve,relative,join,isAbsolute,parse} from 'node:path';import {randomUUID,createHash} from 'node:crypto';
+// The version number of the hand-off index files (master and per-post). Every writer
+// uses this one value. Change it only when the file format changes, and update
+// docs/PERSONAFY_REFERENCE_HANDOFF.md at the same time.
+export const HANDOFF_SCHEMA_VERSION=2;
 const run=promisify(execFile);export const HANDOFF_ROOT='C:/Users/barri/Documents/Personafy-Handoff/references';export const POST_CODE=/^[A-Za-z0-9_-]{3,64}$/;
 export async function safeDirectory(path,{create=false}={}){path=resolve(path);let cursor=parse(path).root;for(const segment of path.slice(cursor.length).split(/[\\/]/).filter(Boolean)){cursor=join(cursor,segment);if(create)await mkdir(cursor).catch(e=>{if(e.code!=='EEXIST')throw e;});const info=await lstat(cursor);if(info.isSymbolicLink()||!info.isDirectory())throw Error('Unsafe hand-off folder. Links and junctions are refused.');}return path;}
 export async function safeMediaPath(root,path){const base=await realpath(root),target=resolve(root,path),rel=relative(base,target);if(!rel||rel.startsWith('..')||isAbsolute(rel))throw Error('Media path leaves its folder.');const info=await lstat(target);if(info.isSymbolicLink()||!info.isFile()||info.size<1||info.size>80*1024*1024)throw Error('Media is missing, empty, linked or too large.');const actual=await realpath(target),r=relative(base,actual);if(r.startsWith('..')||isAbsolute(r))throw Error('Media path leaves its folder.');return {path:actual,info};}

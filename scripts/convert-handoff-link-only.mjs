@@ -1,9 +1,12 @@
 // One-time converter: move old hand-off media into a backup folder and rewrite
 // every hand-off index as link-only. Nothing is deleted from the hand-off folder.
+// WARNING: retired. The hand-off sends real media files again, so running this would
+// move those files into a backup folder. It is kept only as a record of the old step.
+// It takes its version number from the shared setting so it cannot disagree.
 import { readFile, readdir, rename, mkdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LibraryStore } from '../src/store.mjs';
-import { HANDOFF_ROOT } from '../src/reference-media.mjs';
+import { HANDOFF_ROOT, HANDOFF_SCHEMA_VERSION } from '../src/reference-media.mjs';
 
 const root = HANDOFF_ROOT;
 const store = new LibraryStore('.research-data/library.sqlite');
@@ -41,7 +44,7 @@ try {
     };
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, 'index.json'), JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: HANDOFF_SCHEMA_VERSION,
       postCode: next.code,
       sourceUrl: next.url,
       status: next.status,
@@ -56,7 +59,7 @@ try {
   // Rewrite the global list from the updated records.
   const updated = rows.map((row) => JSON.parse(store.db.prepare('SELECT record_json FROM reference_handoffs WHERE code=?').get(row.code).record_json));
   await writeFile(join(root, 'index.json'), JSON.stringify({
-    schemaVersion: 2,
+    schemaVersion: HANDOFF_SCHEMA_VERSION,
     kind: 'personafy-reference-handoff',
     updatedAt: new Date().toISOString(),
     posts: updated.map((record) => ({
