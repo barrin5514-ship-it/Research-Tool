@@ -13,11 +13,11 @@ Inspection date: 2026-10-23, America/New_York. This report records the inspectio
 
 | Item | Finding | Status |
 | --- | --- | --- |
-| Isolated new workspace | `C:/Users/barri/Documents/ChatGPT/Research Agent` | VERIFIED |
-| Personafy project | `C:/Users/barri/Documents/ChatGPT/Persona Phi` | VERIFIED |
+| Isolated new workspace | `C:/Users/<you>/Documents/ChatGPT/Research Agent` | VERIFIED |
+| Personafy project | `C:/Users/<you>/Documents/ChatGPT/Persona Phi` | VERIFIED |
 | Personafy baseline | Read-only Git status was empty; 15/15 selected adapter tests passed outside the restricted sandbox | VERIFIED for that selected baseline |
 | Personafy HTTP endpoint | `http://127.0.0.1:5185` refused the connection with `ECONNREFUSED` during the outside-sandbox probe | VERIFIED unavailable at inspection; live UI NOT VERIFIED |
-| Cobalt installation | `C:/Users/barri/Documents/Personafy-Tools/cobalt`, local version 11.7.1; API configuration points to loopback port 9100 | VERIFIED from files |
+| Cobalt installation | `C:/Users/<you>/Documents/Personafy-Tools/cobalt`, local version 11.7.1; API configuration points to loopback port 9100 | VERIFIED from files |
 | Cobalt endpoint | `http://127.0.0.1:9100` returned `ECONNREFUSED` outside the sandbox | BLOCKED for live media retrieval |
 | LM Studio endpoint | Loopback port 1234 returned `ECONNREFUSED` outside the sandbox | BLOCKED for the existing local model endpoint |
 | Node.js | 24.19 | VERIFIED |

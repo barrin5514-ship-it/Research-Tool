@@ -3,11 +3,14 @@
 // files, keys, tokens and databases are never read or included.
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { homedir } from 'node:os';
 
+// The folder is built from whoever is signed in, so no personal user name is written in this public file.
+const HOME = homedir().replace(/\\/g, '/');
 export const PROJECT_ROOTS = Object.freeze({
-  Personafy: 'C:/Users/barri/Documents/ChatGPT/Persona Phi',
-  'Dev Squad AI': 'C:/Users/barri/OneDrive/Desktop/Next Chapter Projects/DevSquadAI',
-  'Sims 4 Upgrades': 'C:/Users/barri/Documents/ChatGPT/Sims4',
+  Personafy: `${HOME}/Documents/ChatGPT/Persona Phi`,
+  'Dev Squad AI': `${HOME}/OneDrive/Desktop/Next Chapter Projects/DevSquadAI`,
+  'Sims 4 Upgrades': `${HOME}/Documents/ChatGPT/Sims4`,
 });
 
 const SECRET_NAME = /(?:^|[._-])(?:env|secret|secrets|key|keys|token|tokens|credential|credentials|password|passwd|auth)(?:[._-]|$)|\.(?:pem|key|p12|pfx|sqlite|sqlite3|db|log)$/i;

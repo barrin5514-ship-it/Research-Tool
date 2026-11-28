@@ -1,7 +1,9 @@
+// Finished one-off. Personal folder names were replaced with <you> for the public repo,
+// so it will not run as written. The log it produced is already in docs/PROMPT_LOG.md.
 import {readFile,writeFile} from 'node:fs/promises';
-const initial=await readFile('C:/Users/barri/.codex/attachments/bac1315f-f958-4e40-ac6d-e769f30c645d/Pasted text.txt','utf8');
+const initial=await readFile('C:/Users/<you>/.codex/attachments/bac1315f-f958-4e40-ac6d-e769f30c645d/Pasted text.txt','utf8');
 const infrastructure=`PROJECT: Autonomous AI Research Agent
-LOCATION: C:\\Users\\barri\\Documents\\ChatGPT\\Research Agent
+LOCATION: C:\\Users\\<you>\\Documents\\ChatGPT\\Research Agent
 
 ROLE: Senior AI Integration Engineer and Software Developer
 
@@ -83,7 +85,7 @@ const github=`PROJECT: Autonomous AI Research Agent
 TASK: Verify and Complete GitHub Integrations
 
 You previously built my Research Agent at:
-C:\\Users\\barri\\Documents\\ChatGPT\\Research Agent
+C:\\Users\\<you>\\Documents\\ChatGPT\\Research Agent
 
 I want you to inspect the current implementation and
 complete the integration of these two repositories:
@@ -161,7 +163,7 @@ Double-check your code and test results.
 BEGIN.`;
 const deepseek=`Codex task: Connect DeepSeek to the Research Agent
 
-Project folder: C:\\Users\\barri\\Documents\\ChatGPT\\Research Agent
+Project folder: C:\\Users\\<you>\\Documents\\ChatGPT\\Research Agent
 
 1. Make a first Git commit of the current project before changing anything.
 2. Add a DeepSeek research adapter as a separate file. Do not delete the existing LM Studio adapter.

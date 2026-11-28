@@ -4,7 +4,7 @@ No Personafy/Cobalt code, configuration, database or profile was modified. No co
 
 ## What actually uses the login
 
-Personafy's `scripts/dev-server.ts` constructs InstagramBrowserSession with profileRoot beside its database, under `data/browser-profiles`. The Instagram-specific browser profile exists at `C:/Users/barri/Documents/ChatGPT/Persona Phi/data/browser-profiles/instagram`. Its non-secret connection metadata exists; it does not currently mark the connection expired or report repeated login walls. This is not a live session validity check. Cookie storage files themselves were not read.
+Personafy's `scripts/dev-server.ts` constructs InstagramBrowserSession with profileRoot beside its database, under `data/browser-profiles`. The Instagram-specific browser profile exists at `C:/Users/<you>/Documents/ChatGPT/Persona Phi/data/browser-profiles/instagram`. Its non-secret connection metadata exists; it does not currently mark the connection expired or report repeated login walls. This is not a live session validity check. Cookie storage files themselves were not read.
 
 `src/media/instagram-session.ts` manages a dedicated browser profile. The owner signs in manually; the browser stores the session in that profile. Its acquire method enforces expiry checks, pauses, profile exclusivity and daily limits. Its own explicit verification method can launch a browser and update metadata, so it was deliberately NOT invoked during this read-only task.
 
@@ -19,7 +19,7 @@ Opened `data/personafy.db` with SQLite readOnly=true and selected only method/st
 - 20 saved Instagram items have method browser_recording_signed_in.
 - 29 saved Instagram items have method cobalt; these are items, not necessarily all videos.
 - Other saved outcomes include unsigned browser recordings, partial recordings, screenshots, page image files and a preview.
-- No link_captures record matched De2y_j8AHd1. Therefore no specific successful Personafy method for that post was established.
+- No link_captures record matched POST-08. Therefore no specific successful Personafy method for that post was established.
 
 This confirms that both Cobalt and signed-in browser capture have worked historically. It does not mean a prior success in Personafy used Cobalt, or that every Instagram post works now.
 

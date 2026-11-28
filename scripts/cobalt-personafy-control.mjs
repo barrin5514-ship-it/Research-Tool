@@ -1,5 +1,9 @@
+import { homedir } from 'node:os';
+import {localPost,postUrl} from './local-posts.mjs';
 import {pathToFileURL} from 'node:url';
-const root='C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/';
+// The folder is built from whoever is signed in, so no personal user name is written in this public file.
+const root=`${homedir().replace(/\\/g, '/')}/Documents/ChatGPT/Persona Phi/src/media/`;
+// The real post is private: its code is read from local-private/test-posts.json (ignored by Git).
 const {createCobaltRetriever}=await import(pathToFileURL(root+'cobalt.ts').href);
 const {publicFetch}=await import(pathToFileURL(root+'public-fetch.ts').href);
-try {const got=await createCobaltRetriever(new URL('http://127.0.0.1:9100/')).retrieve('https://www.instagram.com/p/De2y_j8AHd1/',{fetch:publicFetch,caps:{image:83886080,video:83886080}});console.log(JSON.stringify({control:'Personafy actual adapter, read-only import',success:true,bytes:got.file.bytes.length}));}catch(e){console.log(JSON.stringify({control:'Personafy actual adapter, read-only import',success:false,reason:e.reason,message:e.message}));}
+try {const got=await createCobaltRetriever(new URL('http://127.0.0.1:9100/')).retrieve(postUrl(localPost('demo')),{fetch:publicFetch,caps:{image:83886080,video:83886080}});console.log(JSON.stringify({control:'Personafy actual adapter, read-only import',success:true,bytes:got.file.bytes.length}));}catch(e){console.log(JSON.stringify({control:'Personafy actual adapter, read-only import',success:false,reason:e.reason,message:e.message}));}

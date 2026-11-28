@@ -2,7 +2,7 @@
 
 Status: **plan only.** No application code, database rows, server behaviour, provider settings or tests were changed to produce this document.
 
-- Repository: `C:\Users\barri\Documents\ChatGPT\Research Agent`, branch `master`, clean at `d26021b`.
+- Repository: `C:\Users\<you>\Documents\ChatGPT\Research Agent`, branch `master`, clean at `d26021b`.
 - Last full test run: **225 passed, 0 failed** (40 s). Evidence: `docs/FULL_TEST_OUTPUT_20261031_FULL.txt`.
 - Concept image: **not found.** There is no image in the repository, in this chat, or among images saved to Desktop/Downloads/Pictures in the last three weeks. The visual plan below follows the written brief (dark navy command centre, neon cyan/purple/pink, glass panels, sidebar, AI-brain centrepiece). Pixel-level matching needs the actual file.
 
@@ -88,7 +88,7 @@ What the concept adds that does **not** exist: an app-wide sidebar, a dashboard-
 | R9 | **No framework** | Utility-class or component-library approaches assume a build step. Introducing one now is a rewrite risk, not a redesign. |
 | R10 | **Feature illusion** | The brief lists Instagram/YouTube/Reddit. Only Instagram exists. Show the other two as "not connected yet"; do not fake data or dead buttons that look live. |
 | R11 | **Data safety** | The UI must not start batches, syncs, price checks or paid calls on load. Today it doesn't; preserve that. No schema change is needed for this redesign. |
-| R12 | **Docs drift** | `docs/dashboard-preview.png` is actually a JPEG and shows an old proof-of-concept screen, not today's UI. Don't use it as a visual baseline. |
+| R12 | **Docs drift** | An old dashboard screenshot did not match the UI. It was later removed from the public repo with the other screenshots. |
 
 ## 5. Recommended redesign strategy
 

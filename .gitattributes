@@ -1,3 +1,6 @@
 
 # Preserve the audited local Three.js source bytes.
 public/vendor/three/*.js text eol=lf
+
+# Git hooks must keep Unix line endings or they will not run.
+.githooks/* text eol=lf

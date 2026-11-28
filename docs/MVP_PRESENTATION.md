@@ -39,6 +39,8 @@ No new models, packages or providers were installed. No Instagram extension impl
 
 ## Evidence
 
+Result files made from real Instagram posts (the `MVP_REAL_*` files) are kept on the owner's computer and are no longer in this public repository.
+
 - MVP_AUDIT.md — audit before edits; its initial unloaded-model observation is historical.
 - MVP_REAL_INITIAL_ACCEPTANCE.json — initial free real run before OCR continuation fix.
 - MVP_REAL_ACCEPTANCE.json — free real evidence run after the OCR fix.

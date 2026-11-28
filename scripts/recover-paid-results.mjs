@@ -1,10 +1,12 @@
 // Owner-authorized repair of exactly two billed results. No media acquisition imports.
+import {localPost} from './local-posts.mjs';
 import {readFile,writeFile} from 'node:fs/promises';
 import {LibraryStore} from '../src/store.mjs';
 import {createDeepSeekResearch,estimateResearchRequest} from '../src/deepseek.mjs';
 import {budgetedFetch,writeBudget} from '../src/deepseek-budget.mjs';
 import {recordUsage} from '../src/deepseek-usage.mjs';
-const ids=['DZfphwwNmKR','Da-6xTXq6bu'];
+// The real post is private: its code is read from local-private/test-posts.json (ignored by Git).
+const ids=[localPost('recoverOne'),localPost('recoverTwo')];
 const file='.research-data/recover-paid-oct25-budget.json';
 if(!process.argv.includes('--approved'))throw Error('Requires the owner-approved recovery flag.');
 // A live dashboard could start another batch: repair only while it is stopped.

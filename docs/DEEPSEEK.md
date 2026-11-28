@@ -42,4 +42,4 @@ The tracker shows estimated spend and tokens for each batch and over time. **Ref
 
 ## Verification
 
-Automated tests use synthetic jobs and stand-in providers, with no paid calls. The latest full output is in `docs/FULL_TEST_OUTPUT_20261127_HANDOFF_FIXES.txt`. Earlier real three-video results are in `docs/DEEPSEEK_DEMO_RESULTS.md`.
+Automated tests use synthetic jobs and stand-in providers, with no paid calls. The latest full output is in `docs/FULL_TEST_OUTPUT_20261127_HANDOFF_FIXES.txt`. Earlier results from real posts are kept on the owner's computer, not in this public repository.

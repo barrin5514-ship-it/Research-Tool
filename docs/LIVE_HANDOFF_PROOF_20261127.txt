@@ -20,17 +20,17 @@ ROUTE 1: turn on auto-sync in the dashboard, press Sync now
   not reported by the code running at the time. The message now reports it.
 
 ROUTE 2 (used because there was no new reference save): manual send of ONE reference post
-  Post: Cy3jp9Xr_jq (collection "reference"; was Incomplete, link-only, 0 files)
+  Post: POST-07 (collection "reference"; was Incomplete, link-only, 0 files)
   The "Send other posts" list hides reference-collection posts, so the request that the
   "Send selected to Personafy" button makes was sent from the dashboard page.
   Server restarted first, so this ran on commit 6615906.
-  00:39:09  POST /api/reference-handoff/send ids=[Cy3jp9Xr_jq] -> HTTP 200
+  00:39:09  POST /api/reference-handoff/send ids=[POST-07] -> HTTP 200
             "Sending 1 post to Personafy, one at a time. No AI calls."
   00:39:38  Done, method signed_in_post_images, 1 of 1 item, media-01.jpg
 
 CHECK 1 - post folder and real media file
-  references\Cy3jp9Xr_jq\index.json       1086 bytes
-  references\Cy3jp9Xr_jq\media-01.jpg   195415 bytes, JPEG 1440x1800, full FFmpeg decode OK
+  references\POST-07\index.json       1086 bytes
+  references\POST-07\media-01.jpg   195415 bytes, JPEG 1440x1800, full FFmpeg decode OK
   SHA-256 551d0f0bf770fdcc31e51c8811c52b7ab536d9f2d75ef2f1060c6031e0afae77
   Identical SHA-256 to the media copy set aside on 2026-11-02 for the same post.
   The picture was viewed and is the post's own photo.
@@ -48,7 +48,7 @@ CHECK 3 - stays Done after dashboard refreshes (page reloaded first)
 
 AFTER
   auto-sync restored to off; hand-off left on; tool stopped.
-  Only the master index.json and Cy3jp9Xr_jq\ changed among the existing hand-off indexes.
+  Only the master index.json and POST-07\ changed among the existing hand-off indexes.
   21 posts were added to the library by the sync (import only, no analysis).
   Backups made before the run (not in Git):
     .research-data\library-before-live-run-20261127.sqlite

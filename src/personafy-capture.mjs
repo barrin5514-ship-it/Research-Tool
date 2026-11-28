@@ -2,10 +2,12 @@
 // They live outside this project, so they are loaded only when needed and checked. If
 // the folder is moved or the files change, the Instagram features report a clear
 // message and the rest of the Research Library keeps working.
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const DEFAULT_PERSONAFY_MEDIA_DIR = 'C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/';
+// The folder is built from whoever is signed in, so no personal user name is written in this public file.
+export const DEFAULT_PERSONAFY_MEDIA_DIR = `${homedir().replace(/\\/g, '/')}/Documents/ChatGPT/Persona Phi/src/media/`;
 
 // RESEARCH_PERSONAFY_MEDIA_DIR can point somewhere else if the folder ever moves.
 export const personafyMediaDir = () => process.env.RESEARCH_PERSONAFY_MEDIA_DIR || DEFAULT_PERSONAFY_MEDIA_DIR;

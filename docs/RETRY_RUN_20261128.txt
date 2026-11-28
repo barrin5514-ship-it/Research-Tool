@@ -13,7 +13,7 @@ WHY RETRY DID NOTHING
   runs first was updated 2026-11-28 15:23.
 
 LIVE RUN (code at commit a26ddf6)
-  16:06:45  single Retry, CjYXaLALle3 -> Done
+  16:06:45  single Retry, POST-27 -> Done
   16:09:43  "Retry all not sent", 16 posts, about 2 minutes per post (includes 60 s gap)
   16:41:28  "Retry finished: 15 of 16 sent, 1 not sent."
   No Instagram warning stopped the run.
@@ -25,12 +25,12 @@ REASON BEFORE  ->  RESULT NOW
   B = "Instagram sign-in is required. Sign in through Research Agent, confirm, then retry."
   C = "Close the Research Agent Instagram browser window, then retry."
   D = "The media could not be handed off safely: Hand-off was turned off."
-  CjYXaLALle3 A -> Sent 1     Cyd4NQsrg8X A -> Sent 1     DBrO4vJRCFR A -> Sent 1
-  DCXJLeoJBWC A -> Sent 1     DU_dSfKgd1i D -> Sent 1     DdLEvzIRZ47 B -> Sent 1
-  De-rFIVCQl2 B -> Sent 1*    DemGdByMFjm B -> Sent 1     Deo-uV1yEei B -> Sent 1
-  DeufgLhoMDS A -> Sent 7*    DfDEBrcRPgE B -> Sent 7*    DfH5_fhxZG5 A -> Sent 1
-  DfINnaWtnia A -> Sent 1     DfKXVGRywIb A -> Sent 1     DfKhSYUROL_ C -> Sent 1*
-  DfKpiU8Rkkq A -> Sent 1*    DfIchobgckF A -> Failed: "Instagram did not expose the full
+  POST-27 A -> Sent 1     POST-28 A -> Sent 1     POST-25 A -> Sent 1
+  POST-24 A -> Sent 1     POST-29 D -> Sent 1     POST-23 B -> Sent 1
+  POST-02 B -> Sent 1*    POST-26 B -> Sent 1     POST-30 B -> Sent 1
+  POST-03 A -> Sent 7*    POST-01 B -> Sent 7*    POST-31 A -> Sent 1
+  POST-32 A -> Sent 1     POST-33 A -> Sent 1     POST-05 C -> Sent 1*
+  POST-04 A -> Sent 1*    POST-06 A -> Failed: "Instagram did not expose the full
                                                 image files for this photo post."
   * completeness or content is doubtful, see below.
 
@@ -39,12 +39,12 @@ FILE CHECK (all 18 posts)
   No duplicate files inside a post. Pictures were viewed.
 
 DOUBTFUL "SENT" (the status should not be trusted for these five)
-  DfDEBrcRPgE  7 files; recorded 6 before. Mixes holiday sets and a two-person promo picture;
+  POST-01  7 files; recorded 6 before. Mixes holiday sets and a two-person promo picture;
                looks like it includes pictures from other posts.
-  DeufgLhoMDS  7 files; recorded 5 before. Mixed settings and sizes; may include others.
-  De-rFIVCQl2  1 file; recorded as a 3-item carousel. It matches none of the 3 old files.
-  DfKpiU8Rkkq  1 file (Cobalt); 4 recorded before.
-  DfKhSYUROL_  recorded as a video before; only one still picture was saved.
+  POST-03  7 files; recorded 5 before. Mixed settings and sizes; may include others.
+  POST-02  1 file; recorded as a 3-item carousel. It matches none of the 3 old files.
+  POST-04  1 file (Cobalt); 4 recorded before.
+  POST-05  recorded as a video before; only one still picture was saved.
   The 2 November copies cannot serve as the correct answer: they were made by the same
   kind of capture and show mixed scenes too.
 

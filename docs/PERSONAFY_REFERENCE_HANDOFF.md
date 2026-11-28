@@ -4,7 +4,7 @@ Last updated: 2026-11-28. The Research Tool copies a post's **actual photo and v
 
 ## Where it writes
 
-`C:\Users\barri\Documents\Personafy-Handoff\references\`
+`C:\Users\<you>\Documents\Personafy-Handoff\references\`
 
 ```text
 references/

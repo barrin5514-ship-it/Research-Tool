@@ -44,7 +44,7 @@ The current `ResearchEvidence` contract holds source name/URL, title, summary, s
 
 ## Personafy — AI Influencer Management
 
-**Root:** `C:/Users/barri/Documents/ChatGPT/Persona Phi`.
+**Root:** `C:/Users/<you>/Documents/ChatGPT/Persona Phi`.
 
 **Verified snapshot:** read-only Git status was clean before the new build; 15/15 selected adapter tests passed. The UI at `127.0.0.1:5185` did not answer during inspection, so current live UI operation remains unverified.
 
@@ -57,7 +57,7 @@ The current `ResearchEvidence` contract holds source name/URL, title, summary, s
 - `src/providers/local-vlm-prompt-writer.ts` integrates with an LM Studio endpoint.
 - Existing provider integrations include xAI, Mage, Pruna and SpicyAPI, plus social OAuth configuration. Presence of configuration is not proof of availability, authorization, or price.
 
-**Shared installed tools:** Cobalt lives at `C:/Users/barri/Documents/Personafy-Tools/cobalt`, local version 11.7.1, configured for loopback port 9100. Installed FFmpeg is 9.0.1. Cobalt and LM Studio port 1234 refused connections during inspection. No credential values or existing downloads are inputs to this research app.
+**Shared installed tools:** Cobalt lives at `C:/Users/<you>/Documents/Personafy-Tools/cobalt`, local version 11.7.1, configured for loopback port 9100. Installed FFmpeg is 9.0.1. Cobalt and LM Studio port 1234 refused connections during inspection. No credential values or existing downloads are inputs to this research app.
 
 **Best recommendation targets:**
 

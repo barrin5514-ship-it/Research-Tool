@@ -1,3 +1,4 @@
+import {localPost,postUrl} from './local-posts.mjs';
 import {open,writeFile,readdir,appendFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createBrowserFallback} from '../src/browser-fallback.mjs';
@@ -7,14 +8,15 @@ import {createDeepSeekResearch,DEEPSEEK_ENDPOINT} from '../src/deepseek.mjs';
 import {recordUsage} from '../src/deepseek-usage.mjs';
 import {LibraryStore} from '../src/store.mjs';
 process.loadEnvFile('.env');
-const id='De2y_j8AHd1',url='https://www.instagram.com/p/De2y_j8AHd1/';
+// The real post is private: its code is read from local-private/test-posts.json (ignored by Git).
+const id=localPost('demo'),url=postUrl(id);
 const guard=await open(`.research-data/instagram-${id}.browser-fallback-attempt-2`,'wx');await guard.writeFile(new Date().toISOString());await guard.close();
 await appendFile('docs/PROMPT_LOG.md',`\n## Approved single real Instagram processing request\n\nApproved: process ONE real public Instagram video end to end (Cobalt download → Whisper → OCR → DeepSeek → dashboard). Max one DeepSeek call, max $0.01. I will provide the link. Delete the video after processing. Report: what was transcribed, DeepSeek's recommendations, actual tokens and cost, and anything that failed. Update PROMPT_LOG.md.\n\nSource: ${url}\n`);
 let paidCalls=0,httpStatus=null,rawUsage=null,cobaltIssue=null,analysisIssue=null;
 const scratchRoot=resolve('.research-data/scratch');
 const store=new LibraryStore('.research-data/library.sqlite');
 if(store.get(id)){if(store.get(id).status!=='failed'){store.close();throw Error('Existing non-failed record requires review');}store.retry(id);}
-store.import([{shortcode:id,url,title:'Instagram public video: De2y_j8AHd1',collections:[]}]);
+store.import([{shortcode:id,url,title:'Instagram public video: '+id,collections:[]}]);
 const job=store.claim(Date.now(),new Set([id]));
 const analyze=createDeepSeekResearch({apiKey:process.env.DEEPSEEK_API_KEY,approved:true,onUsage:r=>recordUsage('.research-data/deepseek-usage.jsonl',r),fetcher:async(target,options)=>{
  if(target!==DEEPSEEK_ENDPOINT||paidCalls!==0)throw Error('Paid request restricted');

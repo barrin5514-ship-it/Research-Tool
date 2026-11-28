@@ -1,6 +1,6 @@
 # Cobalt comparison and retest — October 24, 2026
 
-Personafy source was inspected read-only at `C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/cobalt.ts`, `public-fetch.ts`, `scripts/dev-server.ts`, and the capture-service call sites. No Personafy or Cobalt files were changed.
+Personafy source was inspected read-only at `C:/Users/<you>/Documents/ChatGPT/Persona Phi/src/media/cobalt.ts`, `public-fetch.ts`, `scripts/dev-server.ts`, and the capture-service call sites. No Personafy or Cobalt files were changed.
 
 | Detail | Personafy | Previous Research Agent | Updated Research Agent |
 |---|---|---|---|
@@ -23,11 +23,11 @@ Personafy source was inspected read-only at `C:/Users/barri/Documents/ChatGPT/Pe
 
 Request body now matches Personafy's defaults exactly: url, downloadMode auto, videoQuality1080, filenameStyle basic, alwaysProxy false. No secret was required or copied. Personafy's environment file did not define PERSONAFY_COBALT_URL during inspection; its stack launcher can inject the loopback configuration. No runtime endpoint from a different Personafy process was assumed.
 
-The public downloader reference is code, not a credential location: `C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/public-fetch.ts`. It uses HTTPS, connection-time public DNS checks, rechecks redirects, size limits and no auth/cookies. It does not start Personafy or open its database. This introduces an explicit dependency on that existing read-only source path. The adapter retains Research Agent's overall attempt deadline, byte/duration/pixel limits, file ownership and cleanup protections. It does not duplicate Personafy's browser, yt-dlp or other capture fallbacks.
+The public downloader reference is code, not a credential location: `C:/Users/<you>/Documents/ChatGPT/Persona Phi/src/media/public-fetch.ts`. It uses HTTPS, connection-time public DNS checks, rechecks redirects, size limits and no auth/cookies. It does not start Personafy or open its database. This introduces an explicit dependency on that existing read-only source path. The adapter retains Research Agent's overall attempt deadline, byte/duration/pixel limits, file ownership and cleanup protections. It does not duplicate Personafy's browser, yt-dlp or other capture fallbacks.
 
 ## Live outcome
 
-Source: https://www.instagram.com/p/De2y_j8AHd1/
+Source: POST-08 (link kept locally)
 
 Updated Research Agent: `error.api.fetch.fail`, stored as COBALT_REJECTED. No video retrieved, no transcript/OCR generated, no DeepSeek call, zero tokens and USD0 spent. Scratch directory confirmed empty.
 

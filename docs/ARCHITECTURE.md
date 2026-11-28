@@ -58,7 +58,7 @@ flowchart LR
 
 ## Dependency on Personafy files
 
-`src/personafy-capture.mjs` is the only loader for `browser-capture.ts`, `devtools-browser.ts` and `public-fetch.ts` from `C:\Users\barri\Documents\ChatGPT\Persona Phi\src\media\`. `RESEARCH_PERSONAFY_MEDIA_DIR` can point elsewhere.
+`src/personafy-capture.mjs` is the only loader for `browser-capture.ts`, `devtools-browser.ts` and `public-fetch.ts` from `C:\Users\<you>\Documents\ChatGPT\Persona Phi\src\media\`. `RESEARCH_PERSONAFY_MEDIA_DIR` can point elsewhere.
 
 The files are loaded and checked rather than copied. They depend on further Personafy files, including its security-check rules, so a copy would be a second version to keep in step. If a file is missing or no longer provides what is needed, the dashboard still starts. The start-up window and the Instagram status line name the file, and features that need it show the same explanation. Restore the files and restart.
 

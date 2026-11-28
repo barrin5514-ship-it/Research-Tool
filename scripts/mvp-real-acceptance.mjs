@@ -1,7 +1,8 @@
+import {localPost,postUrl} from './local-posts.mjs';
 import {mkdir,readFile,writeFile,readdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {freemem} from 'node:os';
+import {freemem,homedir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {LibraryStore} from '../src/store.mjs';
@@ -13,9 +14,10 @@ import {createEvidenceResearch} from '../src/evidence-research.mjs';
 import {createLocalResearch} from '../src/research.mjs';
 import {createApp} from '../src/server.mjs';
 // Acceptance harness only: real media, isolated SQLite, no paid adapter or key.
-const source='https://www.instagram.com/p/De2y_j8AHd1/';
+// The real post is private: its code is read from local-private/test-posts.json (ignored by Git).
+const source=postUrl(localPost('demo'));
 const visionMode=process.argv.includes('--vision');
-const run=promisify(execFile),lms='C:/Users/barri/.lmstudio/bin/lms.exe';
+const run=promisify(execFile),lms=join(homedir(),'.lmstudio/bin/lms.exe');
 const root=resolve('.test-artifacts/mvp-real');await mkdir(root,{recursive:true});
 const scratchRoot=join(root,'scratch');
 const mainState=async()=>{const response=await fetch('http://127.0.0.1:5199/api/state');if(!response.ok)throw Error('Main dashboard unavailable');return response.json();};

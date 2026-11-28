@@ -7,7 +7,7 @@ ROOT CAUSE (seen on real post pages)
   capture looked for pictures. It fell back to the page's cover picture and, when that
   failed, to any large picture the browser had loaded, including the "more posts" pictures
   of OTHER posts. It then used the number it collected as the expected total.
-  On DfDEBrcRPgE the page showed the video's cover plus links to six other posts, which
+  On POST-01 the page showed the video's cover plus links to six other posts, which
   matches the seven "pictures" that were saved.
 
 THE FIX
@@ -23,7 +23,7 @@ TESTS FIRST
   Full suite: docs/FULL_TEST_OUTPUT_20261128_CAPTURE_FIX.txt (325 passed, 0 failed).
 
 LIVE PAGE LOADS
-  Two read-only loads to study the page data (DfDEBrcRPgE, De-rFIVCQl2), then one hand-off
+  Two read-only loads to study the page data (POST-01, POST-02), then one hand-off
   per post through the normal Retry code, at least 60 seconds apart. No warning appeared.
 
 RE-CHECK
@@ -32,23 +32,23 @@ RE-CHECK
   Every old copy FAILED the new check: Instagram lists each of these posts as ONE VIDEO.
 
   Post          Old copy that was "Sent"          New result
-  DfDEBrcRPgE   7 pictures, no video              Sent: 1 video, 8.1 s, with sound
-  DeufgLhoMDS   7 pictures, no video              Sent: 1 video, 6.2 s, with sound
-  De-rFIVCQl2   1 still instead of the video      Sent: 1 video, 13.4 s, with sound
-  DfKpiU8Rkkq   1 still instead (via Cobalt)      Sent: 1 video, 13.2 s, with sound
-  DfKhSYUROL_   1 still instead of the video      Sent: 1 video, 24.7 s, with sound
+  POST-01   7 pictures, no video              Sent: 1 video, 8.1 s, with sound
+  POST-03   7 pictures, no video              Sent: 1 video, 6.2 s, with sound
+  POST-02   1 still instead of the video      Sent: 1 video, 13.4 s, with sound
+  POST-04   1 still instead (via Cobalt)      Sent: 1 video, 13.2 s, with sound
+  POST-05   1 still instead of the video      Sent: 1 video, 24.7 s, with sound
 
   By eye: in the two seven-picture copies, one picture matched the video and the other six
   appeared unrelated to it.
   Each new file matches its recorded size and SHA-256, decodes fully and has an audio track.
-  Dashboard after restart, two refreshes: Sent 17, Failed 1 (DfIchobgckF), Incomplete 0.
+  Dashboard after restart, two refreshes: Sent 17, Failed 1 (POST-06), Incomplete 0.
 
 CORRECTION TO docs/RETRY_RUN_20261128.txt
   The "6 items", "3-item carousel", "4 recorded" figures came from older records made by
   the same faulty kind of capture. They were not Instagram's counts.
 
 NOT VERIFIED
-  - The other 12 "Sent" posts (Cy3jp9Xr_jq and 11 from the 16:09 run) have one picture each,
+  - The other 12 "Sent" posts (POST-07 and 11 from the 16:09 run) have one picture each,
     accepted by the OLD check. They were not re-checked. Because all five re-checked posts
     were really videos, their Sent status should not be trusted.
   - No real carousel page was loaded. Carousel handling is tested only with made-up data

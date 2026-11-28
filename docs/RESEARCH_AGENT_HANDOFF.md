@@ -4,7 +4,7 @@ Prepared October 31, 2026 (America/New_York). Continue the existing implementati
 
 ## Start here
 
-- Project: C:\Users\barri\Documents\ChatGPT\Research Agent
+- Project: C:\Users\<you>\Documents\ChatGPT\Research Agent
 - Repository: https://github.com/barrin5514-ship-it/Research-Tool.git
 - Branch: master. Inspected HEAD: 267c7a1 (Add safe one-shot Sync now control).
 - Before this document was written, Git status was clean and the locally recorded origin/master matched master. No remote fetch was performed for this handoff.
@@ -67,7 +67,7 @@ My library has Sync now beside Auto-sync. It runs the same routine once even wit
 
 ### Personafy history and duplicate policy — latest owner instruction wins
 
-Read-only source: C:\Users\barri\Documents\ChatGPT\Persona Phi\data\personafy.db. Earlier audit found 74 distinct Instagram codes: 26 playable copies and 48 missing/uncertain. The owner subsequently instructed that ALL 74 are already handled, regardless of media quality: never download or retry those old codes.
+Read-only source: C:\Users\<you>\Documents\ChatGPT\Persona Phi\data\personafy.db. Earlier audit found 74 distinct Instagram codes: 26 playable copies and 48 missing/uncertain. The owner subsequently instructed that ALL 74 are already handled, regardless of media quality: never download or retry those old codes.
 
 The current ReferenceHandoff combines all audited codes, permanently remembered handled codes, and a persistent baseline of reference posts already in this library. It no longer treats the 48 uncertain codes as retry candidates. The baseline is initialized at first startup of the new code; it is not an Instagram saved-at timestamp. Do not reset it or promise that arbitrary unseen historical saves can be dated from their post date. First-known stopping and the baseline prevent ordinary backfill; verify live collection order if behavior is questioned.
 
@@ -79,7 +79,7 @@ Private audit artifacts, when still present: .research-data/personafy-reference-
 
 Owner-authorized destination:
 
-C:\Users\barri\Documents\Personafy-Handoff\references
+C:\Users\<you>\Documents\Personafy-Handoff\references
 
 ~~~text
 references/index.json

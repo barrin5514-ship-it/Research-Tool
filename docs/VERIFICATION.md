@@ -2,7 +2,7 @@
 
 # Proof-of-concept verification
 
-User-facing date: **October 23, 2026 (America/New_York)**. All development changes are isolated in `C:\Users\barri\Documents\ChatGPT\Research Agent`.
+User-facing date: **October 23, 2026 (America/New_York)**. All development changes are isolated in `C:\Users\<you>\Documents\ChatGPT\Research Agent`.
 
 Overall status: **PARTIALLY VERIFIED**. This is a tested import/queue/media-extraction foundation with a dashboard, not a verified autonomous research engine. There were **zero real Instagram videos analyzed**. The user confirmed that an export is not ready.
 

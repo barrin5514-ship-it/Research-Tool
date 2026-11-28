@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir,homedir} from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,7 +18,8 @@ import { acquireReference } from '../src/reference-acquisition.mjs';
 import { ReferenceHandoff } from '../src/reference-handoff.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const REAL_DIR = 'C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/';
+// Built from the signed-in user's home folder, so no personal name is written here.
+const REAL_DIR = `${homedir().replace(/\\/g, '/')}/Documents/ChatGPT/Persona Phi/src/media/`;
 const NAMES_THE_PROBLEM = /Personafy capture file .*browser-capture\.ts/;
 const isDependencyError = error => error.code === 'PERSONAFY_CAPTURE_UNAVAILABLE' && /Personafy capture file/.test(error.message);
 

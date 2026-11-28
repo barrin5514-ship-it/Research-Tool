@@ -14,3 +14,32 @@ saved_posts*.html
 saved_collections*.html
 your_instagram_activity/
 *.zip
+
+# Private notes kept only on this computer (real post codes, removed screenshots and results).
+local-private/
+
+# Browser sign-ins, cookies, sessions, databases, recordings of web traffic and keys.
+browser-profiles/
+*cookie*.json
+*cookie*.txt
+*cookie*.sqlite
+*.cookies
+Cookies
+Login Data
+*session*.json
+*session*.txt
+*storageState*.json
+*storagestate*.json
+*auth-state*.json
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.har
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
