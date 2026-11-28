@@ -42,12 +42,15 @@ async function readJson(req) {
   for await (const chunk of req) { length += chunk.length; if (length > MAX_BODY) { const error = new Error('These files are too large to upload together. Choose fewer files under 25 MB each.'); error.status = 413; throw error; } chunks.push(chunk); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid JSON request'); }
 }
-export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota}) {
+export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={}}) {
   const enrichment={running:false,done:0,total:0,message:'',stopped:null};
   const savedAnalysis=new SavedAnalysis({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   const applyPlans=new ProjectApplyPlans({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   const researchBusy=()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running||applyPlans.status().running;
-  const referenceHandoff=new ReferenceHandoff({store,browser:browserSession,metadata:url=>browserSession.referenceMetadata(url),isBusy:researchBusy});
+  // The hand-off downloads the real photo and video files into the Personafy folder.
+  // handoffOptions lets tests point the hand-off at a temporary folder with stand-in
+  // downloads. It is listed first so it can never replace the real settings after it.
+  const referenceHandoff=new ReferenceHandoff({...handoffOptions,store,browser:browserSession,isBusy:researchBusy});
   const sync=new SavedSync({store,browser:browserSession,isBusy:()=>researchBusy()||referenceHandoff.running,handoff:referenceHandoff});
   const wishlist=new Wishlist({store,apiKey:key,quota:braveQuota,isBusy:()=>researchBusy()||sync.running||referenceHandoff.running});
   // Brave searches use the free monthly credit, so every search still shows a cost preview.
