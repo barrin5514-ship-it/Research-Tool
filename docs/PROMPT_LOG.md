@@ -1611,3 +1611,19 @@ Final global format: {schemaVersion:2,kind:"personafy-reference-handoff",updated
 Part 2: Personafy has an Import from Research Agent button. Its reference library stores metadata in SQLite (reference_assets, reference_media_files, reference_sources, link_captures, content_assets) and bytes in its local media folder. Its existing downloader already handles photos, carousels and videos, including mixed carousels and recovery; no new downloader was added. The new route reads only the fixed index, imports only Done entries, skips references already linked by Instagram post code, and uses Personafy's existing capture service. Imported references get the real caption as title, caption plus posted/saved date in notes, and the original link. It never writes to or deletes the hand-off folder. The UI reports Imported X new references and lists failures with Retry.
 
 Verification: Research Agent 265 passed, 0 failed, 0 skipped (docs/FULL_TEST_OUTPUT_20261101_TASKS.txt). Personafy typecheck passed; its full suite ran 2,591 tests with 9 failures in pre-existing/environmental areas (Cobalt autostart, monthly spend cap, outfit/swap browser flows), not the import route. The dev sign-in endpoint is disabled in this environment, so a live authenticated import screenshot could not be made; the import button and code are present and typechecked. No paid calls were made. RESEARCH_PROVIDER confirmed deepseek.
+
+## 2026-11-27 — Audit fixes: hand-off, sync, startup dependency, docs
+
+User: fix six audit items in order. Reproduce each first, then fix and prove it. Spot-check the audit before editing. $0 spend, do not touch Personafy, commit per item, do NOT push.
+
+Step 0: the audit's findings matched this copy except: `mcp-server/` is not in this project (only an older two-tool copy in Downloads, left alone), so the bridge comment fix and bridge test suite were skipped; per-post indexes were version 2 only on the link-only success path; the 4 failing tests did not occur here (baseline 265/265).
+
+Done: (1) removed the forced link-only path, so real media is downloaded again; also fixed hand-picked sends failing with "Hand-off was turned off" while the automatic switch was off. (2) Index schema version 2 everywhere, from one constant. (3) Sync records collection names; the message reports how many collections were checked. (4) Personafy capture files load lazily and checked; missing or changed files no longer crash start-up or look like an Instagram security check. (5) Docs updated.
+
+Tests: 290 passed, 0 failed, 0 skipped (docs/FULL_TEST_OUTPUT_20261127_HANDOFF_FIXES.txt). No bridge tests exist in this project.
+
+Live (docs/LIVE_HANDOFF_PROOF_20261127.txt): Sync now found no new reference save; it imported 21 posts, none with a collection name, so collection labelling is NOT confirmed on real Instagram. Manual send of one reference post saved the real photo, stayed Done after refreshes and a restart. No AI calls.
+
+Noted: Personafy's current importer re-downloads from the link and does not read the handed-off files (read-only look; nothing changed there).
+
+Local commits only. Not pushed: this request forbids it, which differs from the AGENTS.md push step. RESEARCH_PROVIDER confirmed deepseek.

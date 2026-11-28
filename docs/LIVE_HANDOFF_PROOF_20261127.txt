@@ -1,0 +1,56 @@
+LIVE END-TO-END PROOF - 2026-11-27 local time (log times below are UTC, 2026-11-28)
+Tool started WITHOUT .env, so no DeepSeek, Brave or CoachLab key was loaded.
+Browser: the Research Tool's own signed-in Instagram profile. Cobalt was not running.
+
+BEFORE
+  auto-sync off, hand-off on (the existing settings)
+  hand-off records: sent 0, failed 7, incomplete 11
+  recorded AI calls: 107
+  automatic retries a sync would run first: 0
+
+ROUTE 1: turn on auto-sync in the dashboard, press Sync now
+  00:31:41  sync and hand-off running
+  00:32:57  hand-off check finished. NO NEW REFERENCE SAVE was found, so nothing was handed off.
+  00:35:12  normal sync finished: "Found 21 new posts. No analysis started."
+  recorded AI calls: 107 (unchanged)
+  Collection labels on those 21 posts: 0. All are Unassigned.
+  This run does NOT prove collection labelling on real Instagram. It cannot show whether
+  the 21 posts are in no named collection or the labelling missed them. The step took
+  about 135 s, consistent with opening the collection pages, but the number checked was
+  not reported by the code running at the time. The message now reports it.
+
+ROUTE 2 (used because there was no new reference save): manual send of ONE reference post
+  Post: Cy3jp9Xr_jq (collection "reference"; was Incomplete, link-only, 0 files)
+  The "Send other posts" list hides reference-collection posts, so the request that the
+  "Send selected to Personafy" button makes was sent from the dashboard page.
+  Server restarted first, so this ran on commit 6615906.
+  00:39:09  POST /api/reference-handoff/send ids=[Cy3jp9Xr_jq] -> HTTP 200
+            "Sending 1 post to Personafy, one at a time. No AI calls."
+  00:39:38  Done, method signed_in_post_images, 1 of 1 item, media-01.jpg
+
+CHECK 1 - post folder and real media file
+  references\Cy3jp9Xr_jq\index.json       1086 bytes
+  references\Cy3jp9Xr_jq\media-01.jpg   195415 bytes, JPEG 1440x1800, full FFmpeg decode OK
+  SHA-256 551d0f0bf770fdcc31e51c8811c52b7ab536d9f2d75ef2f1060c6031e0afae77
+  Identical SHA-256 to the media copy set aside on 2026-11-02 for the same post.
+  The picture was viewed and is the post's own photo.
+
+CHECK 2 - indexes
+  master: schemaVersion 2; this post Done, photo; totals Done 1, Failed 7, Incomplete 10
+  post:   schemaVersion 2; Done; complete true; files 1; expectedItems 1
+
+CHECK 3 - stays Done after dashboard refreshes (page reloaded first)
+  00:40:02  GET /api/state #1: Done, files 1 | sent 1, failed 7, incomplete 10 | AI calls 107
+  00:40:07  GET /api/state #2: Done, files 1 | sent 1, failed 7, incomplete 10 | AI calls 107
+  00:40:13  GET /api/state #3: Done, files 1 | sent 1, failed 7, incomplete 10 | AI calls 107
+  Dashboard showed "Sent to Personafy (1)".
+  00:40:43  after a full server restart: Done, files 1 | AI calls 107
+
+AFTER
+  auto-sync restored to off; hand-off left on; tool stopped.
+  Only the master index.json and Cy3jp9Xr_jq\ changed among the existing hand-off indexes.
+  21 posts were added to the library by the sync (import only, no analysis).
+  Backups made before the run (not in Git):
+    .research-data\library-before-live-run-20261127.sqlite
+    .research-data\handoff-index-backup-20261127\
+  Personafy's import was not run.
