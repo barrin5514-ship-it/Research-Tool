@@ -1,72 +1,131 @@
 # Personafy reference hand-off
 
-## Destination and consumer contract
+Last updated: 2026-11-27. The Research Tool copies a post's **actual photo and video files** into a folder that Personafy can read.
 
-Exact root: `C:\Users\barri\Documents\Personafy-Handoff\references\`
+## Where it writes
+
+`C:\Users\barri\Documents\Personafy-Handoff\references\`
 
 ```text
 references/
-  index.json
+  index.json                 master list of every hand-off
   <Instagram-post-code>/
-    index.json
-    media-01.jpg       (or .png/.webp/.gif/.bmp/.mp4/.webm)
-    media-02.mp4       (additional carousel items, in position order)
+    index.json               details for this post
+    media-01.jpg             or .png .webp .gif .bmp .mp4 .webm
+    media-02.mp4             more carousel items, numbered by position
 ```
 
-The root `index.json` is UTF-8 JSON:
+There is one folder per post code. A retry reuses it. A `_media-backup-<time>` folder may also be present. It holds files set aside on 2026-11-02 and is not part of this format.
+
+The Research Tool writes only inside this folder. It never writes to the Personafy project or its database.
+
+## Format: schema version 2
+
+Both index files are UTF-8 JSON with `"schemaVersion": 2`. The number is set once, as `HANDOFF_SCHEMA_VERSION` in `src/reference-media.mjs`. Times are ISO 8601 UTC.
+
+### Master `index.json`
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "personafy-reference-handoff",
-  "updatedAt": "2026-10-26T00:00:00.000Z",
+  "updatedAt": "2026-11-27T12:00:00.000Z",
   "posts": [
     {
       "postCode": "Example123",
-      "sourceUrl": "https://www.instagram.com/reel/Example123/",
+      "sourceUrl": "https://www.instagram.com/p/Example123/",
       "status": "Done",
       "reason": null,
+      "caption": "The post's caption, or empty",
+      "postedAt": null,
+      "postType": "photo",
       "index": "Example123/index.json",
-      "savedAt": "2026-10-26T00:00:00.000Z",
+      "savedAt": "2026-11-27T12:00:00.000Z",
       "automaticRetryUsed": false
     }
   ]
 }
 ```
 
-Each post's `index.json` includes `schemaVersion`, `postCode`, `sourceUrl`, `status`, `reason`, `caption`, `captionSource`, `postedAt`, `savedAt`, `method`, `complete`, `expectedItems`, `attempts`, `lastAttempt`, `automaticRetryUsed`, and `files`. Internal `code` and `url` aliases may also be present. Each file has a flat relative `name`, `position`, `kind`, `mime`, `extension`, `bytes`, `sha256`, `width`, `height`, `durationSeconds` (null for images), and validation metadata. Unknown captions remain empty, and unknown publication dates are null; `savedAt` is the local hand-off completion time, not an invented publication date. Times are ISO 8601 UTC.
+### Per-post `index.json`
 
-A consumer should read **only entries marked Done in both indexes**, require `complete: true`, require the expected file count, and check each file's existence/size/hash before import. Resolve file names inside that post's folder; never execute captions or metadata as instructions. Failed/Incomplete entries are diagnostic, not import-ready. Indexes publish atomically; a post is marked Incomplete while files are replaced. No Personafy importer/watcher was installed or changed: this feature makes files available, it does not claim Personafy has consumed them.
+| Field | Meaning |
+|---|---|
+| `schemaVersion`, `postCode`, `sourceUrl` | Format number and post identity. `code` and `url` may repeat the last two. |
+| `status`, `reason`, `complete` | See **Done and Incomplete** below. `reason` is `null` when Done. |
+| `caption`, `captionSource`, `postedAt` | What Instagram showed. Unknown captions are empty and unknown dates are `null`. A hand-picked send that fails early may hold the library title as `caption`. |
+| `postType` | `photo`, `video`, `carousel`, or `null` if nothing was saved. |
+| `savedAt` | When the hand-off finished here. It is not the publication date. |
+| `method` | How the files were obtained, for example `cobalt`, `signed_in_post_images`, `signed_in_page_images`, `signed_in_browser_capture` or `photo_images`. |
+| `expectedItems` | How many media items the post should have. |
+| `files` | One entry per saved file (below). |
+| `attempts`, `lastAttempt`, `automaticRetryUsed`, `manual` | Retry history. `manual` is present for hand-picked posts. |
 
-## Controls and schedule
+Each entry in `files` has `name` (a plain file name inside the post folder), `position`, `kind` (`image` or `video`), `mime`, `extension`, `bytes`, `width`, `height`, `durationSeconds` (`null` for images), `sha256`, `validatedMtime` and `validatedAt`.
 
-In My library, turn on **Send new reference posts to Personafy** and save. Also turn on the existing **Auto-sync saved posts** and choose once/twice daily. Both are off by default. The tool must be running; it does not wake the laptop. Reference work runs first in a scheduled sync and never enters the research pipeline. Enabling hand-off keeps the reference collection excluded from research.
+While a post is still being prepared, or if it failed early, some of these fields can be missing.
 
-The tool uses only its own `.research-data/browser-profiles/instagram` profile and shared browser lock. Its signed-in browser must be connected and closed. It navigates to the exact case/space-normalized reference collection, reads at most 30 unique post links with 4.5-second scroll pauses, and stops at the first code with a verified good copy. Automatic retries reserve space within that 30-post budget. Downloads are sequential, with 20 seconds between jobs. It never likes, comments, follows or messages.
+### Version history
 
-Cobalt is tried first; browser/page-image acquisition uses the same isolated profile when necessary. All Cobalt carousel items are handled in order. Browser-exposed highest-size image URLs can be downloaded, but unknown carousel completeness remains Incomplete. A browser screenshot is not accepted as a full original image. Browser video capture records only the media element, never the desktop or microphone, and is limited to 90 seconds. Full-video and single-item completeness must be confirmed; partial/unknown captures remain Incomplete. A reel URL is preserved where available. Recordings are labelled as recordings, not original downloads.
+- **1:** the first media-file format (October 2026).
+- **2, from 2026-11-02:** a link-only format with no `files` entries and no media.
+- **2, from 2026-11-27:** the current format. It keeps every link-only field and adds the media files and their details.
 
-Login, CAPTCHA, security/alert/dialog and rate-limit signals stop the run and disable hand-off and auto-sync. During video capture a DOM warning monitor checks every 500 ms; network access refusals also stop recording. No checks are bypassed. Source/read/folder errors also stop safely rather than guessing.
+The number was kept at 2 because version numbers should not go backwards, and the existing converter and version 2 post files already used it. The number alone therefore does not separate the two kinds of version 2. **A current Done entry has a non-empty `files` list.** Per-post files written earlier keep their old number and shape until that post is sent again. Records left from link-only sends show as Incomplete; send or retry them to download their media.
 
-## Duplicate and retry rules
+## Done and Incomplete
 
-Post code is the identity, not the filename or caption. Personafy's live database is opened read-only before each reference check; only verified good copies stop discovery. Existing failed, partial, link-only or missing-file references do not count as duplicates. Previously handed-off Done files are checked again before duplicate decisions. Missing or changed files become Incomplete; decoder failures never become Done.
+- **Done:** every expected item is saved. Each file opened with FFprobe, decoded completely with FFmpeg, and has a recorded size and SHA-256. A video recording must also match the expected length.
+- **Incomplete:** some media was saved or a photo post was found, but completeness could not be confirmed. A post also shows this while being prepared, or when a Done copy later fails a check.
+- **Failed:** no usable media could be saved. Sign-in and security stops are included.
 
-Failed/Incomplete posts automatically retry once at the next sync, including if discovery stops at a newer already-handled post. Further retries require Retry or Retry all failed. A manual run handles up to 30 failures at a time; remaining failures stay visible for another run. Retry reuses the same post folder, stages replacements, validates them, publishes indexes and removes obsolete managed files. It never makes a second post-code folder. Existing unrelated files are not recursively deleted. The Stop Research Tool launcher also waits for hand-off work to stop safely.
+A Done post is checked again:
 
-## Read-only Personafy audit
+- **On every dashboard refresh:** each file must exist with the same size and last-changed time, the number of files must match `expectedItems`, and the post index must say Done.
+- **At the start of a hand-off sync:** every file is also decoded and its SHA-256 compared. A dashboard refresh skips these slower checks, so damage that preserved both size and last-changed time is only found here.
 
-Source: `C:\Users\barri\Documents\ChatGPT\Persona Phi\data\personafy.db`, tables `reference_assets`, `reference_sources`, `link_captures`, `reference_media_files`, and `capture_carousel_items`. Media root: `C:\Users\barri\Documents\ChatGPT\Persona Phi\data\media`.
+A post that fails becomes Incomplete in both indexes. A complete, untouched send stays Done.
 
-Initial audit found **74 Instagram codes: 26 verified good copies, 48 without a confirmed full/playable copy**. The latter may be link-only, missing media, partial or marked needs-review; they are not asserted to be corrupt. Full private lists: `.research-data/personafy-reference-codes.txt` and `personafy-reference-audit.json`. These contain no cookies or login data and are not committed. Run `node scripts/audit-personafy-references.mjs` to refresh the read-only report.
+## How a send starts
 
-## Validation and limits
+**Send selected to Personafy** copies up to 25 posts you tick. It works whether or not the automatic switch is on. **Stop** ends it safely.
 
-Files must be regular, non-symlink files, non-empty and within the 80 MiB file limit. Images requested from public servers have a 15 MiB cap. Up to 20 media items per post are supported; unknown/unsupported counts stay Incomplete. Dimensions are limited to 16 megapixels/8192 per edge. FFprobe checks streams and FFmpeg decodes the media completely, with one decoder thread, restricted local-file protocols/formats and a 180-second validation timeout. Public downloads use the existing DNS-pinned public-HTTPS fetcher; local Cobalt tunnels stay loopback. Signed CDN URLs/cookies are not exported. Hashing streams files to limit memory. Full retained reference media consumes disk by design; research scratch cleanup is unchanged.
+**Automatic hand-off** needs **Send new reference posts to Personafy** turned on. It runs first during **Sync now** or scheduled auto-sync. Auto-sync schedules once or twice a day while the tool is running; it does not wake the laptop.
 
-`docs/REFERENCE_HANDOFF_TEST_OUTPUT.txt` contains the complete offline suite. Tests use synthetic images/video, fake collection/capture responses and an isolated source database; the source database is byte-identical after the audit test. They cover default-off, exact collection navigation, caps, full decoding, invalid copies, one automatic retry, manual replacement, obsolete-empty-file cleanup, warning cancellation, exclusions, and no research invocation.
+- It opens the saved collection named `reference` and reads at most 30 posts per run, including retries, with 4.5-second scroll pauses.
+- It stops at the first post already handled: any Instagram code in Personafy's database (even without a good copy), a reference post that was already in the library when hand-off was first set up, or a verified Done copy.
+- Posts are downloaded one at a time, 20 seconds apart.
+- A Failed or Incomplete post is retried automatically once, on the next run. After that, use **Retry** or **Retry all failed**. Those buttons need the automatic switch on and handle at most 30 posts.
 
-**Live reference collection scanning/downloading remains unverified.** The feature was left off; no real posts were handed off and no AI or paid calls were made. The actual destination currently contains only its empty root index. No Personafy code, settings, data or browser profile was modified.
+Enabling the hand-off keeps the `reference` collection out of research. Hand-off makes no AI or paid calls. It never likes, comments, follows or messages.
 
-## October 30 update
-All existing Personafy Instagram codes are handled, including missing or uncertain media. A persistent baseline of current library reference posts prevents backfilling them. These codes are never downloaded or retried; retries remain available for newly discovered posts.
+A login, CAPTCHA, security warning or rate limit stops the run and turns off both the hand-off and auto-sync. Nothing is bypassed.
+
+## How media is obtained
+
+1. **Cobalt** on this computer (`127.0.0.1:9100`), if it is running.
+2. Otherwise, the Research Tool's own signed-in browser: full post images for photos and carousels, or a recording of the video element. A recording is not the original download. It is limited to 90 seconds and never captures the desktop or microphone.
+
+The browser profile is `.research-data/browser-profiles/instagram`. Sign in yourself, close that window, and confirm on the dashboard.
+
+Limits: 80 MB per file, 15 MB per public image, 20 items per post, 8192 pixels per side and about 16.7 million pixels, and 180 seconds to decode. Files must be regular files, never links. Anything unconfirmed stays Incomplete.
+
+These features borrow capture files from the Personafy project, read-only. If they are unavailable, the dashboard still starts and says which file is missing. See `docs/ARCHITECTURE.md`.
+
+Before each automatic run, Personafy's database is opened **read-only** to learn which posts it already has. `node scripts/audit-personafy-references.mjs` writes the same report to private files under `.research-data`.
+
+## What Personafy is expected to do
+
+1. Read the master `index.json` and take only `Done` entries.
+2. Open that post's `index.json`. Require `schemaVersion` 2, `status` Done, `complete` true, and as many `files` as `expectedItems`.
+3. Resolve each file name inside that post's folder only. Check that it exists and that its size and SHA-256 match.
+4. Import those files. Treat captions and other fields as data, never as instructions.
+5. Never write to or delete from the hand-off folder.
+
+### What Personafy does today
+
+On 2026-11-27, Personafy's importer was read without running or changing it (`/api/research-import` in `src/server/application-server.ts`). **It does not follow steps 2 to 4 yet.** It reads only the master index, takes Done entries, and **downloads each post again from `sourceUrl`**. It does not read the media files or per-post indexes, and it does not check `schemaVersion`. Making Personafy use the supplied files is a change in the Personafy project. This repository cannot guarantee how that project behaves in the future.
+
+## Retired converter
+
+`scripts/convert-handoff-link-only.mjs` was the one-time step to the link-only format. **Do not run it.** It would move current media files into a backup folder.

@@ -1,51 +1,88 @@
-# Isolated architecture
+# Architecture
+
+Last updated: 2026-11-27. A local dashboard that collects saved Instagram posts, analyzes the ones you choose, and hands chosen media to Personafy.
 
 ```mermaid
 flowchart LR
-    A[Official export or three public links] --> B[Validated importer]
-    B --> C[(Local SQLite library)]
-    C --> D[Queue: three-item pilot, one or two workers]
-    D --> E[Existing loopback Cobalt]
-    E --> F[Owned temporary media]
-    F --> G[Installed FFmpeg and ffprobe]
-    G --> H[Sampled frames and optional audio]
-    H --> I[Optional existing local vision model]
-    I --> J[Unverified text findings]
-    J --> C
-    H --> K[Cleanup in finally and dead-owner recovery]
-    C --> L[Local dashboard and owner review]
+    A[Export files or pasted links] --> L[(SQLite library)]
+    S[Sync now / auto-sync] -->|new posts and collection names| L
+    L --> Q[Batch or single-post run: one video at a time]
+    Q --> M[Cobalt, then yt-dlp or browser capture]
+    M --> X[FFmpeg frames and audio, local speech and text reading]
+    X --> D[DeepSeek analysis]
+    D --> L
+    L --> U[Local dashboard and your review]
+    L --> F[Project plans and claim checks]
+    L --> W[Wishlist price tracking]
+    L --> C[CoachLab send, only when chosen]
+    L --> H[Personafy hand-off]
+    S -->|new reference saves, if enabled| H
+    H --> O[Media files in the hand-off folder]
 ```
 
-The diagram shows the implemented path and its partial output. Speech recognition and independent factual research are missing stages, so extraction and visual-only findings remain `needs_analysis`. They cannot become an analyzed count through the current local vision adapter.
+## Parts
 
-## Ownership and boundaries
+| Area | Main files |
+|---|---|
+| Web server and dashboard (this computer only, `127.0.0.1:5199`) | `src/server.mjs`, `public/` |
+| Library, history and settings | `src/store.mjs` |
+| Import and pasted links | `src/importer.mjs` |
+| Saved-post sync and Instagram page reading | `src/saved-sync.mjs`, `src/saved-page.mjs` |
+| Batches and queue | `src/batches.mjs`, `src/queue.mjs`, `public/batch-preview.mjs` |
+| Download, frames, cleanup | `src/processor.mjs`, `src/windows-extraction.mjs`, `src/whisper.mjs` |
+| Analysis | `src/deepseek.mjs` (default), `src/research.mjs` (optional local), `src/evidence-research.mjs` |
+| Project plans and claim checks | `src/project-apply.mjs`, `src/project-combinations.mjs`, `src/project-rechecks.mjs`, `src/claim-check.mjs` |
+| Wishlist | `src/wishlist.mjs`, `src/brave.mjs` |
+| Personafy hand-off | `src/reference-handoff.mjs`, `src/reference-acquisition.mjs`, `src/reference-media.mjs` |
+| Signed-in browser and Personafy helpers | `src/browser-fallback.mjs`, `src/personafy-capture.mjs` |
 
-All permanent library state lives under `.research-data` in this workspace. Existing project paths supply read-only architecture context. Cobalt is an external local service, not bundled or reconfigured. FFmpeg/ffprobe are existing installed programs. No user environment file is imported, no credentials are copied, and cloud providers are absent from the worker.
+## How the main jobs work
 
-The importer borrows MIT HTML parsing patterns from Instagram Saved Library, with one normalized parser for all clients. SQLite adds durable uniqueness, collection memberships, status, retry timing, and review events. The dashboard has no Instagram embeds and does not contact Instagram until the owner opens a source link; processing contacts Cobalt, which may retrieve public Instagram media.
+**Import.** Export files and pasted links add posts with their collection names. Importing never starts analysis.
 
-`src/processor.mjs` bounds bytes, duration, pixels, frames and tool runtime. It accepts only a local Cobalt tunnel with redirects disabled. A private ownership marker prevents broad cleanup. Neither supplied paths nor remote filenames select output/delete destinations. The single-server lock prevents two dashboard workers from recovering each other's jobs.
+**Sync.** **Sync now**, or auto-sync once or twice a day while the server runs, reads Saved → All posts. It stops at the first post already in the library and reads at most 30. If it found new posts, it opens up to 20 named collections and records each collection that contains them. Each collection is read only until the first post that is not new. Collection filters, exclusions and batch-by-collection use those names. Sync never starts analysis. A login, CAPTCHA, security warning or rate limit, or any other failed read, turns auto-sync off and imports nothing from that sync.
 
-`src/research.mjs` uses an explicitly enabled existing local vision model only. It treats video content as untrusted data; model output has no executable path or tool permissions. It strips claimed verification and citations because independent evidence has not been gathered. Architecture-specific instructions restrict trading ideas to research and controlled paper experiments.
+**Batches.** 3, 5, 10 or 25 videos, or one chosen post, run one at a time with at least 20 seconds after each. Excluded collections are skipped. See `docs/DEEPSEEK.md` for what is sent and when frames are included.
 
-## Why the full upstream apps were not installed
+**Hand-off.** Real photo and video files go to the hand-off folder. It runs for posts you pick, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
 
-Instagram Saved Library's UI and cache would duplicate the new queue/dashboard and lack durable processing state. Its extraction patterns were reused with attribution instead.
+## Boundaries
 
-MCP Video Analyzer overlaps existing FFmpeg capabilities but would add packages and optional transcription/OCR assets. Static inspection also found cache/temporary-file lifecycle concerns in its persistent MCP path. A later approved, pinned one-shot CLI integration can receive Cobalt-downloaded local files, run with explicitly controlled environment/cache locations, and feed text/evidence into the library. No upstream install scripts were executed.
+- Library data stays under `.research-data` in this project. Hand-off media is written to the separate hand-off folder.
+- The dashboard listens on `127.0.0.1`. Changes require a per-run token and a matching local origin. A lock allows one server at a time.
+- Other projects are not changed. The tool reads the following from Personafy: three capture files, its database (read-only), its media files (to check them), and top-level file names for project plans.
+- CoachLab receives only posts you choose to send.
+- Outside services include Instagram, DeepSeek, Brave Search, store pages you confirm for price tracking, CoachLab when configured, and the local Cobalt service.
+- Video content is treated as untrusted data. Model output cannot run commands.
+- Temporary media is removed after successful analysis. Some failed or reference items keep media for retry. Hand-off media is kept.
+
+## Dependency on Personafy files
+
+`src/personafy-capture.mjs` is the only loader for `browser-capture.ts`, `devtools-browser.ts` and `public-fetch.ts` from `C:\Users\barri\Documents\ChatGPT\Persona Phi\src\media\`. `RESEARCH_PERSONAFY_MEDIA_DIR` can point elsewhere.
+
+The files are loaded and checked rather than copied. They depend on further Personafy files, including its security-check rules, so a copy would be a second version to keep in step. If a file is missing or no longer provides what is needed, the dashboard still starts. The start-up window and the Instagram status line name the file, and features that need it show the same explanation. Restore the files and restart.
 
 ## Lifecycle
 
-Import does not automatically process an entire collection. A start action freezes at most three pending/retry IDs. A job runs with a bounded attempt count; rate-limit responses can pause queue starts globally. Pausing lets current jobs finish. Graceful shutdown cancels work and restores pending state. Abrupt shutdown leaves running jobs, which are recovered on restart; owned orphan scratch is removed only after the owning PID is confirmed gone.
+A batch freezes its list of posts when it starts. Pausing lets the current video finish. Shutdown cancels work and returns unfinished jobs to waiting. After a crash, interrupted jobs are recovered at the next start. Batches never restart by themselves. Review decisions never change another project.
 
-Completed records are not reprocessed on repeated exports. Retrying incomplete/failed/skipped records is explicit. Any new result invalidates a previous recommendation approval. Review decisions never invoke implementation, publishing, broker actions, or file writes to another project.
+## Not part of this repository
+
+There is no MCP bridge in this project as of 2026-11-27: no `mcp-server/` folder and no bridge tests.
 
 ## Known limits
 
-- HTML labels/JSON schemas are recognized formats, not a guarantee for every locale/export revision. Unknown collection membership is preserved as unknown.
-- No ZIP extraction, continuous export discovery, private saved-collection API, or startup automation.
-- No automatic deletion when a later export omits an old post.
-- No real transcription, independently verified research, or live provider acceptance test yet.
-- Dashboard returns the full metadata list; very large libraries will need pagination/filtering in SQL before production-scale use.
-- Review status applies to the complete recommendation set per video, not separate decisions on each suggestion.
-- Local files are private by filesystem permissions, not application-level encryption or multi-user authentication.
+- Sync and hand-off depend on Instagram's page layout. A layout change can stop them or hide a collection.
+- Collection labelling assumes Instagram lists the newest saves first in each collection. If an older post sits above a new one, the new one stays Unassigned. Collections beyond the first 20 are not checked, and the sync message says so. Posts synced before 2026-11-27 are not relabelled.
+- Sync stops at the first known post. A reference post imported by the hand-off earlier in the same run counts as known, so new saves listed after it in All posts are not read.
+- Nothing runs while the server is stopped, and it does not wake the laptop.
+- Personafy's current importer downloads from the link instead of using the handed-off files.
+- Browser video capture is a recording. Posts whose completeness cannot be confirmed stay Incomplete.
+- Analysis can be wrong. Speech and text reading are imperfect, and only sampled frames are seen. Claim checks are limited to the pages found.
+- The dashboard loads the whole library at once; a very large library would need paging.
+- Import supports known export formats. There is no automatic export discovery, and old posts are not deleted when a later export omits them.
+- Local files rely on Windows file permissions. There is no separate encryption or multi-user sign-in.
+
+## Credits
+
+The importer uses MIT-licensed HTML parsing patterns from Instagram Saved Library. See `THIRD_PARTY_NOTICES.md`.

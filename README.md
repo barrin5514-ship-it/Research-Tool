@@ -15,7 +15,7 @@ The deadline is Sunday, October 25, 2026, for a Monday, October 26 presentation.
 - Official export importer, normalized post identity, deduplication, local SQLite history and resumable queue.
 - Existing Cobalt, optional existing yt-dlp, public browser capture, then the Research Agent's separate signed-in profile where needed. No Instagram browser-extension implementation is present in this repository.
 - Existing FFmpeg/ffprobe, local Whisper tiny.en (two CPU threads), Windows speech fallback and Windows OCR. A failed OCR frame no longer stops later frames being checked.
-- Existing free evidence-based analysis, optional LM Studio vision adapter and separately approved DeepSeek text-only adapter. DeepSeek never receives images. Keys remain server-side in ignored .env.
+- Existing free evidence-based analysis, optional LM Studio vision adapter and DeepSeek adapter. DeepSeek gets text only, except for "silent" posts with too little text, where up to six sampled frames are sent as images (see [DeepSeek](docs/DEEPSEEK.md)). Keys remain server-side in ignored .env.
 
 Speech transcription, OCR and general visual reasoning are different capabilities. Speech and OCR have actual extraction tests. The existing local vision adapter passed an unlabeled-shapes check and a real one-frame inference test; this does not establish whole-video accuracy. The dashboard states this honestly. Claims remain NOT VERIFIED, and partial results remain Needs research.
 
