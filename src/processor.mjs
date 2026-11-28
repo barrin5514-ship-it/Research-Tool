@@ -6,6 +6,8 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
+// Checked loader for the capture files borrowed from the Personafy folder.
+import {loadPersonafyModule} from './personafy-capture.mjs';
 import {normalizeAnswers,normalizeRecipe} from '../public/answer-format.mjs';
 
 const WORKSPACE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -233,7 +235,8 @@ async function download(job, destination, options, signal) {
   if (payload.status === 'redirect' && typeof payload.url === 'string') {
     // Reuse Personafy's existing DNS-pinned, public-HTTPS fetcher read-only.
     // It sends no cookies/auth and revalidates every redirect/DNS connection.
-    const publicFetch=options.publicFetcher || (await import(pathToFileURL('C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/public-fetch.ts').href)).publicFetch;
+    // If those files are unavailable, this fails with a plain explanation.
+    const publicFetch=options.publicFetcher || (await loadPersonafyModule('public-fetch.ts')).publicFetch;
     const remote=new URL(payload.url);
     if(remote.protocol!=='https:'||remote.username||remote.password||(remote.port&&remote.port!=='443'))fail('UNSAFE_TUNNEL','Cobalt returned an unsafe public-media address.');
     const media=await publicFetch(remote.href,{maxBytes:MAX_BYTES,timeoutMs:120_000,headers:{accept:'*/*'},inspect(info){if(info.contentType&&!info.contentType.startsWith('video/')&&info.contentType!=='application/octet-stream')fail('NOT_VIDEO','Cobalt did not return video media.');}});
@@ -427,7 +430,11 @@ export async function processVideo(job, {
           if(metadata?.thumbnailBase64 && thumbnailRoot){
             try{result.thumbnail=await saveThumbnail(thumbnailRoot,job.id,Buffer.from(metadata.thumbnailBase64,'base64'));coverSaved=true;}catch{}
           }
-        }catch{ /* leave DeepSeek's title when the page cannot be read safely */ }
+        }catch(error){
+          // Leave DeepSeek's title when the page cannot be read safely. A missing
+          // Personafy file is noted on the result so it is not silently ignored.
+          if(error?.dependencyMissing)result.extraction.warnings.push(error.message);
+        }
       }
     }
     // MediaRecorder's streaming WebM often has no duration header. Remux it

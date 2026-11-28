@@ -2,15 +2,25 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,readFile,writeFile,open,unlink,lstat,readdir,stat} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
+import {loadPersonafyModule,personafyMediaDir} from './personafy-capture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const run=promisify(execFile),MAX=80*1024*1024;
-const upstream='C:/Users/barri/Documents/ChatGPT/Persona Phi/src/media/';
 const problem=(code,message)=>Object.assign(new Error(message),{code,retryable:false});
 
+// Every browser feature fails with the same clear message; status() shows it on the dashboard.
+function unavailableBrowser(error){
+  const refuse=async()=>{throw error;};
+  return {
+    status:async()=>({available:false,ownerConfirmed:false,windowOpen:false,ytDlpAvailable:false,error:error.message}),
+    requireCapture:refuse,collectSaved:refuse,referenceMetadata:refuse,capturePostImages:refuse,
+    postPreview:refuse,captureReference:refuse,connect:refuse,confirm:refuse,acquire:refuse
+  };
+}
+
 /** Reuse installed capture tooling read-only. Never acquire Personafy's session. */
-export async function createBrowserFallback({capture,profileProcesses,browserPath,launch,ytDlp,runner=run,now=Date.now,wait=delay,dataRoot=join(ROOT,'.research-data','browser-profiles')}={}){
+export async function createBrowserFallback({capture,profileProcesses,browserPath,launch,ytDlp,runner=run,now=Date.now,wait=delay,captureDir=personafyMediaDir(),dataRoot=join(ROOT,'.research-data','browser-profiles')}={}){
   const relative=resolve(dataRoot).slice(ROOT.length);
   if(!resolve(dataRoot).startsWith(ROOT+'\\')&&!resolve(dataRoot).startsWith(ROOT+'/'))throw problem('UNSAFE_PROFILE','Browser profiles must stay inside Research Agent.');
   let cursor=ROOT;
@@ -21,13 +31,23 @@ export async function createBrowserFallback({capture,profileProcesses,browserPat
   const profile=join(dataRoot,'instagram'),metaFile=join(dataRoot,'instagram-state.json'),lockFile=join(dataRoot,'capture.lock');
   await mkdir(profile,{recursive:true});
   if((await lstat(profile)).isSymbolicLink())throw problem('UNSAFE_PROFILE','Browser profile junctions are refused.');
-  if(!capture){
-    const mod=await import(pathToFileURL(upstream+'browser-capture.ts').href);
-    const env={ProgramFiles:process.env.ProgramFiles,'ProgramFiles(x86)':process.env['ProgramFiles(x86)'],LOCALAPPDATA:process.env.LOCALAPPDATA};
-    browserPath=mod.findSignInBrowser(env);
-    capture=browserPath?{capture(url,options){return new mod.ChromeCapturer({browserPath,extraArgs:[`--disk-cache-dir=${options.cacheDir}`,'--disk-cache-size=1','--media-cache-size=1']}).capture(url,options);}}:undefined;
+  // Load Personafy's helpers. If that fails, return a stand-in that explains the problem
+  // instead of letting the whole dashboard crash at start-up.
+  const personafy=file=>loadPersonafyModule(file,{dir:captureDir});
+  try{
+    if(!capture){
+      const mod=await personafy('browser-capture.ts');
+      const env={ProgramFiles:process.env.ProgramFiles,'ProgramFiles(x86)':process.env['ProgramFiles(x86)'],LOCALAPPDATA:process.env.LOCALAPPDATA};
+      browserPath=mod.findSignInBrowser(env);
+      capture=browserPath?{capture(url,options){return new mod.ChromeCapturer({browserPath,extraArgs:[`--disk-cache-dir=${options.cacheDir}`,'--disk-cache-size=1','--media-cache-size=1']}).capture(url,options);}}:undefined;
+    }
+    profileProcesses??=(await personafy('devtools-browser.ts')).profileProcesses;
+  }catch(error){
+    if(!error.dependencyMissing)throw error;
+    return unavailableBrowser(error);
   }
-  profileProcesses??=(await import(pathToFileURL(upstream+'devtools-browser.ts').href)).profileProcesses;
+  // Used by the saved-page reader each time it opens the signed-in browser.
+  const devtools=async()=>(await personafy('devtools-browser.ts')).startDevtoolsBrowser;
   launch??=async()=>{const child=spawn(browserPath,[`--user-data-dir=${profile}`,'--no-first-run','--no-default-browser-check','--disable-sync','--new-window','https://www.instagram.com/accounts/login/'],{shell:false,windowsHide:false,detached:true,stdio:'ignore'});await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();};
   if(ytDlp===undefined){ytDlp=process.env.RESEARCH_YTDLP_PATH||null;if(!ytDlp)try{ytDlp=(await run('where.exe',['yt-dlp'],{windowsHide:true})).stdout.trim().split(/\r?\n/)[0]||null;}catch{}}
   const readMeta=async()=>{try{return JSON.parse(await readFile(metaFile,'utf8'));}catch{return {};}};
@@ -66,13 +86,15 @@ export async function createBrowserFallback({capture,profileProcesses,browserPat
     await lock.writeFile(String(process.pid));try{return await fn();}finally{await lock.close();await unlink(lockFile);}
   }
   return {
-    async collectSaved({known,active,collection,limit=30}){return locked(async()=>{if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error("Close the Research Agent sign-in browser and confirm sign-in first.");await waitForClosed();const {readSavedPage}=await import("./saved-page.mjs");const {startDevtoolsBrowser}=await import(pathToFileURL(upstream+"devtools-browser.ts").href);return readSavedPage({browserPath,profile,known,active,collection,limit,startBrowser:startDevtoolsBrowser});});},
-    async referenceMetadata(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const {startDevtoolsBrowser}=await import(pathToFileURL(upstream+'devtools-browser.ts').href);return readSavedPage({browserPath,profile,postUrl:source.href,startBrowser:startDevtoolsBrowser});});},
+    // Lets callers check up front that the browser features can work.
+    async requireCapture(){await devtools();},
+    async collectSaved({known,active,collection,limit=30}){return locked(async()=>{if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error("Close the Research Agent sign-in browser and confirm sign-in first.");await waitForClosed();const {readSavedPage}=await import("./saved-page.mjs");const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,known,active,collection,limit,startBrowser:startDevtoolsBrowser});});},
+    async referenceMetadata(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,postUrl:source.href,startBrowser:startDevtoolsBrowser});});},
     // Walks the post (including carousel slides) and returns the actual image bytes.
-    async capturePostImages(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const {startDevtoolsBrowser}=await import(pathToFileURL(upstream+'devtools-browser.ts').href);return readSavedPage({browserPath,profile,postUrl:source.href,captureImages:true,startBrowser:startDevtoolsBrowser});});},
+    async capturePostImages(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,postUrl:source.href,captureImages:true,startBrowser:startDevtoolsBrowser});});},
     // Reads a post page and returns a small screenshot for its thumbnail. No AI call.
-    async postPreview(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const {startDevtoolsBrowser}=await import(pathToFileURL(upstream+'devtools-browser.ts').href);return readSavedPage({browserPath,profile,postUrl:source.href,captureThumbnail:true,startBrowser:startDevtoolsBrowser});});},
-    async captureReference(url){return locked(async()=>{if(!capture||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const {startDevtoolsBrowser}=await import(pathToFileURL(upstream+'devtools-browser.ts').href);return readSavedPage({browserPath,profile,postUrl:url,captureVideo:true,startBrowser:startDevtoolsBrowser});});},
+    async postPreview(url){return locked(async()=>{const source=new URL(url);if(source.protocol!=='https:'||source.username||source.password||source.port||!['instagram.com','www.instagram.com'].includes(source.hostname)||!/^\/(?:p|reels?)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw Error('Only Instagram post links are supported.');if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,postUrl:source.href,captureThumbnail:true,startBrowser:startDevtoolsBrowser});});},
+    async captureReference(url){return locked(async()=>{if(!capture||!(await readMeta()).ownerConfirmed)throw Error('The Research Agent sign-in browser must be connected and closed.');await waitForClosed();const {readSavedPage}=await import('./saved-page.mjs');const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,postUrl:url,captureVideo:true,startBrowser:startDevtoolsBrowser});});},
     async status(){return statusSnapshot();},
     async connect(){cachedStatus=null;return locked(async()=>{if(!capture||!browserPath)throw problem('BROWSER_UNAVAILABLE','No supported installed browser was found.');if(!await windowOpen())await launch();return {message:'Sign into Instagram yourself in the Research Agent browser. Close that window, then click “I signed in and closed the browser”.'};});},
     async confirm(){cachedStatus=null;return locked(async()=>{if(await windowOpen())throw problem('BROWSER_BUSY','Close the Research Agent sign-in browser first.');await save({...await readMeta(),ownerConfirmed:true});return {message:'Your confirmation was saved. Session access will be tested during capture.'};});},

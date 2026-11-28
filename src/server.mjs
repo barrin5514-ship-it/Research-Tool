@@ -115,6 +115,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/posts/enrich'){
         if(!browserSession)throw Error('The Instagram browser is unavailable.');
         if(enrichment.running)throw Error('Captions and thumbnails are already loading.');
+        // Say straight away if the Personafy capture files are unavailable.
+        await browserSession.requireCapture?.();
         if(queue.running||queue.active.size||sync.running||wishlist.running||referenceHandoff.running||batches?.starting)throw Error('Wait for the current work to finish before loading captions.');
         const ids=Array.isArray(body.ids)?body.ids.filter(id=>typeof id==='string').slice(0,20):null;
         enrichment.running=true;enrichment.done=0;enrichment.total=0;enrichment.stopped=null;enrichment.message='Loading captions and thumbnails slowly, one post at a time…';
@@ -219,7 +221,8 @@ export async function start() {
     const browserSession=await createBrowserFallback();
     // Warm the cached browser status during startup so the first dashboard poll
     // does not wait on the Windows process scan.
-    browserSession?.status?.().catch(()=>{});
+    // If Personafy's capture files are missing, say so in the start-up window too.
+    browserSession?.status?.().then(status=>{if(status.error)console.error(status.error);}).catch(()=>{});
     const localAIEnabled = process.env.RESEARCH_LOCAL_AI === '1';
     const researchProvider=process.env.RESEARCH_PROVIDER||'deepseek';
     if(!['deepseek','local','evidence'].includes(researchProvider))throw Error('Unknown research provider');

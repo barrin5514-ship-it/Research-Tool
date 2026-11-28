@@ -112,7 +112,8 @@ function render(){
   openAnswers=new Set([...document.querySelectorAll('[data-answer-details]:not([hidden])')].map(node=>node.dataset.videoId));
   openCombined=new Set([...document.querySelectorAll('[data-combined-detail][open]')].map(node=>node.dataset.combinedDetail));
   const browser=state.instagramBrowser;
-  $('instagram-status').textContent=!browser?.available?'Browser capture unavailable':browser.windowOpen?'Sign-in browser is open. Close it before processing.':browser.ownerConfirmed?'Sign-in confirmed by you; access will be checked during capture.':'Instagram is not connected. Public capture will be attempted first.';
+  // When the capture helpers cannot load, show the server's plain explanation.
+  $('instagram-status').textContent=!browser?.available?(browser?.error||'Browser capture unavailable'):browser.windowOpen?'Sign-in browser is open. Close it before processing.':browser.ownerConfirmed?'Sign-in confirmed by you; access will be checked during capture.':'Instagram is not connected. Public capture will be attempted first.';
   $('instagram-connect').disabled=!browser?.available||state.queue.active>0;
   $('instagram-confirm').disabled=!browser?.available||state.queue.active>0;
   const videos=dashboardVideos(state.videos),excluded=state.excludedCollections||[];
