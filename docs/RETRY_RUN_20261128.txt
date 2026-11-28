@@ -1,0 +1,63 @@
+RETRY REPAIR AND LIVE RETRY - 2026-11-28 (times UTC)
+Retry ran in a copy of the tool started WITHOUT .env (no DeepSeek, Brave or CoachLab key).
+AI calls recorded: 107 before and 107 after.
+
+SIGN-IN CHECK (cookie names and dates only; values never read; no network)
+  sessionid for .instagram.com: created 2026-11-28 06:04:26, expires 2027-11-28.
+  The first live retry loaded a post with it successfully.
+
+WHY RETRY DID NOTHING
+  retry() counted hand-picked posts in "Retrying N post(s)", then its loop skipped every
+  code Personafy already had. All 17 open posts were on that list. Errors were discarded.
+  Evidence: no lastAttempt after 2026-11-13, although the Personafy list check that Retry
+  runs first was updated 2026-11-28 15:23.
+
+LIVE RUN (code at commit a26ddf6)
+  16:06:45  single Retry, CjYXaLALle3 -> Done
+  16:09:43  "Retry all not sent", 16 posts, about 2 minutes per post (includes 60 s gap)
+  16:41:28  "Retry finished: 15 of 16 sent, 1 not sent."
+  No Instagram warning stopped the run.
+  Tool status afterwards: Sent 17 (1 from 2026-11-27, 16 today), Failed 1, Incomplete 0.
+  Reload and each list filter showed the same counts.
+
+REASON BEFORE  ->  RESULT NOW
+  A = "The saved copy is missing or no longer opens."
+  B = "Instagram sign-in is required. Sign in through Research Agent, confirm, then retry."
+  C = "Close the Research Agent Instagram browser window, then retry."
+  D = "The media could not be handed off safely: Hand-off was turned off."
+  CjYXaLALle3 A -> Sent 1     Cyd4NQsrg8X A -> Sent 1     DBrO4vJRCFR A -> Sent 1
+  DCXJLeoJBWC A -> Sent 1     DU_dSfKgd1i D -> Sent 1     DdLEvzIRZ47 B -> Sent 1
+  De-rFIVCQl2 B -> Sent 1*    DemGdByMFjm B -> Sent 1     Deo-uV1yEei B -> Sent 1
+  DeufgLhoMDS A -> Sent 7*    DfDEBrcRPgE B -> Sent 7*    DfH5_fhxZG5 A -> Sent 1
+  DfINnaWtnia A -> Sent 1     DfKXVGRywIb A -> Sent 1     DfKhSYUROL_ C -> Sent 1*
+  DfKpiU8Rkkq A -> Sent 1*    DfIchobgckF A -> Failed: "Instagram did not expose the full
+                                                image files for this photo post."
+  * completeness or content is doubtful, see below.
+
+FILE CHECK (all 18 posts)
+  Every file of every Sent post matches its recorded size and SHA-256 and decodes fully.
+  No duplicate files inside a post. Pictures were viewed.
+
+DOUBTFUL "SENT" (the status should not be trusted for these five)
+  DfDEBrcRPgE  7 files; recorded 6 before. Mixes holiday sets and a two-person promo picture;
+               looks like it includes pictures from other posts.
+  DeufgLhoMDS  7 files; recorded 5 before. Mixed settings and sizes; may include others.
+  De-rFIVCQl2  1 file; recorded as a 3-item carousel. It matches none of the 3 old files.
+  DfKpiU8Rkkq  1 file (Cobalt); 4 recorded before.
+  DfKhSYUROL_  recorded as a video before; only one still picture was saved.
+  The 2 November copies cannot serve as the correct answer: they were made by the same
+  kind of capture and show mixed scenes too.
+
+CAUSE (read in code, not yet fixed)
+  src/saved-page.mjs returns mediaCount = stated count OR number of images collected.
+  When the page states no count, the completeness check compares that number with itself.
+  It collects every article image plus the cover image. src/reference-acquisition.mjs also
+  accepts still images as complete when a video recording fails.
+  So "Sent" proves the files are intact, not that they are the whole post or only that post.
+  The other 12 Sent posts have one photo each and showed no sign of a problem, which does
+  not prove that nothing is missing.
+
+Backups made before the run (not in Git):
+  .research-data\library-before-retry-20261128.sqlite
+  .research-data\handoff-index-backup-20261128\
+Nothing in Personafy was changed. Its import was not run.

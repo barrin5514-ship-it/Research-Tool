@@ -33,7 +33,7 @@ flowchart LR
 | Analysis | `src/deepseek.mjs` (default), `src/research.mjs` (optional local), `src/evidence-research.mjs` |
 | Project plans and claim checks | `src/project-apply.mjs`, `src/project-combinations.mjs`, `src/project-rechecks.mjs`, `src/claim-check.mjs` |
 | Wishlist | `src/wishlist.mjs`, `src/brave.mjs` |
-| Personafy hand-off | `src/reference-handoff.mjs`, `src/reference-acquisition.mjs`, `src/reference-media.mjs` |
+| Personafy hand-off | `public/handoff-view.mjs`, `src/reference-handoff.mjs`, `src/reference-acquisition.mjs`, `src/reference-media.mjs` |
 | Signed-in browser and Personafy helpers | `src/browser-fallback.mjs`, `src/personafy-capture.mjs` |
 
 ## How the main jobs work
@@ -44,7 +44,7 @@ flowchart LR
 
 **Batches.** 3, 5, 10 or 25 videos, or one chosen post, run one at a time with at least 20 seconds after each. Excluded collections are skipped. See `docs/DEEPSEEK.md` for what is sent and when frames are included.
 
-**Hand-off.** Real photo and video files go to the hand-off folder. It runs for posts you pick, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
+**Hand-off.** Real photo and video files go to the hand-off folder, about one post a minute. It runs for posts you pick, when you press Retry, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
 
 ## Boundaries
 

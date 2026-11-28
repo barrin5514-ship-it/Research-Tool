@@ -1627,3 +1627,15 @@ Live (docs/LIVE_HANDOFF_PROOF_20261127.txt): Sync now found no new reference sav
 Noted: Personafy's current importer re-downloads from the link and does not read the handed-off files (read-only look; nothing changed there).
 
 Local commits only. Not pushed: this request forbids it, which differs from the AGENTS.md push step. RESEARCH_PROVIDER confirmed deepseek.
+
+## 2026-11-28 — Retry did nothing: fix, slow retry, clearer list
+
+User: nothing was moving (Sent 1, Failed 7, Incomplete 10) even after signing in and pressing Retry. Give each post's reason, check the sign-in was saved, fix Retry (failing test first), retry slowly, report how many reach Sent, show each status with a hide-sent filter. No paid calls; no Personafy changes.
+
+Sign-in: saved (Instagram session cookie dated today; names and dates checked only). Cause: Retry skipped every post Personafy already had, including hand-picked ones, and swallowed errors. It could also be refused after Stop. Old "sign-in is required" wording came from the tool's own browser messages.
+
+Fixed: Retry really retries; progress and stop reasons shown; one minute between posts and a pause inside each; stops on a warning or three empty posts; warnings named; one list with Sent/Failed/Incomplete and a hide-sent filter.
+
+Live: 16 of the 17 open posts reached Sent (1 test, then 15 of 16); DfIchobgckF failed. All files intact, but five Sent results are doubtful (missing items, a video saved as a still, or possible pictures from other posts) because the completeness check compares the collected count with itself when Instagram states none. Not fixed yet. Details: docs/RETRY_RUN_20261128.txt.
+
+No paid calls (AI calls stayed 107). RESEARCH_PROVIDER confirmed deepseek. Committed locally; push awaits owner approval.

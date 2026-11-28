@@ -1,6 +1,6 @@
 # Personafy reference hand-off
 
-Last updated: 2026-11-27. The Research Tool copies a post's **actual photo and video files** into a folder that Personafy can read.
+Last updated: 2026-11-28. The Research Tool copies a post's **actual photo and video files** into a folder that Personafy can read.
 
 ## Where it writes
 
@@ -94,8 +94,19 @@ A post that fails becomes Incomplete in both indexes. A complete, untouched send
 
 - It opens the saved collection named `reference` and reads at most 30 posts per run, including retries, with 4.5-second scroll pauses.
 - It stops at the first post already handled: any Instagram code in Personafy's database (even without a good copy), a reference post that was already in the library when hand-off was first set up, or a verified Done copy.
-- Posts are downloaded one at a time, 20 seconds apart.
-- A Failed or Incomplete post is retried automatically once, on the next run. After that, use **Retry** or **Retry all failed**. Those buttons need the automatic switch on and handle at most 30 posts.
+- A Failed or Incomplete post from the automatic hand-off is retried automatically once, on the next run. After that, use **Retry**.
+
+## Retry, pacing and the list
+
+**Retry** (one post) and **Retry all not sent** need the automatic switch on and handle at most 30 posts. A post you picked yourself is retried even if Personafy already has it. An automatic record is not downloaded again if Personafy has it, and its reason says so. Pressing Retry also clears an earlier **Stop sending**.
+
+Every hand-off, including hand-picked sends and retries, goes at a slow pace: **one minute between posts**, **15 seconds** before a post's page is opened a second time, and 3 seconds between carousel slides. This lowers the rate of requests. It does not make automated access invisible or risk-free.
+
+A run stops at the first Instagram warning, when the tool's own browser is busy, or after **three posts in a row save nothing**. The line above the list shows progress, then how many were sent and why a run stopped.
+
+A warning's reason names what the tool saw, such as a password box, a CAPTCHA, a pop-up, or a refused request. A busy or unconfirmed research browser is reported as the tool's own problem, not as a sign-in demand from Instagram. Records written before 2026-11-28 can still say "Instagram sign-in is required" for that local problem.
+
+The dashboard shows one list. Each post is marked **Sent**, **Failed** or **Incomplete** (**Waiting** or **Sending now** during a run). Sent posts are hidden by default; use **Show** to see them. Sent means the files are in the hand-off folder, not that Personafy imported them.
 
 Enabling the hand-off keeps the `reference` collection out of research. Hand-off makes no AI or paid calls. It never likes, comments, follows or messages.
 
