@@ -1665,3 +1665,7 @@ Done (steps 1-4): all screenshots and the result files made from real posts were
 Tests: new tests failed first; full suite 340 passed, 0 failed (docs/FULL_TEST_OUTPUT_20261128_PUBLIC_SAFETY.txt).
 
 Step 5: the history report is kept on the owner's computer. History was not rewritten.
+
+Step 6: the other 12 Sent posts were backed up and re-checked one a minute. All 12 passed the new rules; only 1 old copy had been right (5 carousels held one picture, 6 videos were stills). Sent 17, Failed 1. All 17 pass a read-only file check. One real 5-picture carousel was compared with the page's own slides: 5 of 5 matched in order. Personafy already holds 16 of the 17 from older link downloads and its importer would skip them. AI calls unchanged at 107. Details: docs/RECHECK_12_20261128.txt.
+
+Push: held. The older unpushed commits still contain private items that the cleanup commit cannot remove from history, so publishing them needs the owner's decision.

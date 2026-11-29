@@ -1,0 +1,55 @@
+RE-CHECK OF THE OTHER 12 SENT POSTS AND REAL CAROUSEL TEST - 2026-11-28 (times UTC)
+No AI or paid calls (AI calls 107 before and 107 after). The re-check ran without .env.
+Nothing in Personafy was changed. Its import was not run.
+Posts are named by private labels. The list is kept on the owner's computer.
+
+METHOD
+  The tool was stopped. The library, the master index and all 12 post folders were backed up,
+  and every copy was checked by SHA-256 before anything changed. All 12 were marked Failed and
+  their old files moved out, then each was sent again with the normal Retry code, 22:32-22:47,
+  at least 60 seconds apart. No Instagram warning appeared.
+  Backup (not in Git): .research-data\recheck12-20261128\
+
+RESULT: all 12 passed the new rules and are Sent. Dashboard: Sent 17, Failed 1, Incomplete 0.
+  Post      Old copy that was "Sent"           New result
+  POST-07   only picture 1 of 5                Sent: 5 pictures
+  POST-23   a still instead of the video       Sent: 1 video
+  POST-24   only picture 1 of 10               Sent: 10 pictures
+  POST-25   only picture 1 of 7                Sent: 7 pictures
+  POST-26   a still instead of the video       Sent: 1 video
+  POST-27   only picture 1 of 8                Sent: 8 pictures
+  POST-28   only picture 1 of 3                Sent: 3 pictures
+  POST-29   correct                            Sent: 1 picture
+  POST-30   a still instead of the video       Sent: 1 video
+  POST-31   a still instead of the video       Sent: 1 video
+  POST-32   a still instead of the video       Sent: 1 video
+  POST-33   a still instead of the video       Sent: 1 video
+
+  Old copies: 1 of the 12 was right. 5 carousels held only their first picture and 6 videos had
+  been saved as a still. With the five checked earlier, 16 of the 17 old Sent copies were wrong.
+  Compared by eye and by computer. One video changes scene, so its old still matched a later
+  moment of the new video.
+
+ALL 17 SENT POSTS, FILE CHECK (read only)
+  17 of 17 pass: recorded size and SHA-256, accepted file type, full FFmpeg decode, file count
+  equal to Instagram's item count, matching indexes, and no extra files. These are the file
+  rules read in Personafy's importer, plus the capture rules here. This is not a content review.
+
+REAL CAROUSEL TEST (independent of the saved item list)
+  One 5-picture carousel: one page load in the signed-in research browser, clicking only the
+  Next arrow. The page showed 5 different slides. Each displayed picture was compared with the
+  saved files: 5 of 5 matched in the same position (difference 0.0; any other file 42 or more).
+  Five real carousels (3, 5, 7, 8 and 10 pictures) were captured in the re-check.
+
+PERSONAFY (read-only look)
+  It had imported 0 hand-off files. It already holds 16 of the 17 posts from its older
+  link downloads. Its importer skips any post it already saved that way, and that rule does not
+  look at whether the old copy is in the trash. As things stand, an import would take only 1 of
+  the 17, and the corrected files for the other 16 would not come in.
+  No scheduled Windows task for its import was found.
+
+NOT VERIFIED
+  - No carousel containing a video has been captured live.
+  - The screen-recording fallback and the Cobalt path were not exercised live.
+  - Only one carousel was compared with the page itself.
+  - What Personafy's older copies contain was not checked.

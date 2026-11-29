@@ -47,7 +47,9 @@ CORRECTION TO docs/RETRY_RUN_20261128.txt
   The "6 items", "3-item carousel", "4 recorded" figures came from older records made by
   the same faulty kind of capture. They were not Instagram's counts.
 
-NOT VERIFIED
+LATER UPDATE: the other 12 were re-checked the same day. See docs/RECHECK_12_20261128.txt.
+
+NOT VERIFIED (when this was written)
   - The other 12 "Sent" posts (POST-07 and 11 from the 16:09 run) have one picture each,
     accepted by the OLD check. They were not re-checked. Because all five re-checked posts
     were really videos, their Sent status should not be trusted.

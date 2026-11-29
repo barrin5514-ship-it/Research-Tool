@@ -148,7 +148,7 @@ Before each automatic run, Personafy's database is opened **read-only** to learn
 Personafy's importer **uses the handed-off files** (changed on 2026-11-27). This was read from its code on 2026-11-28, without running or changing it: `/api/research-import` in `src/server/application-server.ts` and `src/domain/research-handoff.ts`.
 
 - It reads the master index and takes only `Done` entries.
-- It skips a post it already saved earlier from the link.
+- It skips a post it already saved earlier from the link. That rule does not look at whether the old copy is in the trash, so a corrected hand-off for such a post does not come in.
 - It opens the post's `index.json` and requires `schemaVersion` 2, `Done`, `complete`, the same post code, and as many files as `expectedItems`. Each file must be a regular file inside that post's folder, of an accepted type, with the recorded size and SHA-256.
 - It imports those files. WebP, GIF and BMP pictures are converted to PNG first.
 - It downloads from the link **only as a fallback**, when the handed-off files cannot be used and nothing from that post is in Personafy yet.
