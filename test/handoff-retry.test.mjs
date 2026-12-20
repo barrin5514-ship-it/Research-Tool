@@ -2,7 +2,7 @@
 // Instagram, downloads and file checks are stand-ins; nothing here uses the network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LibraryStore } from '../src/store.mjs';
@@ -173,4 +173,30 @@ test('a busy browser during a video recording is passed on, not blamed on Instag
     directory, publicFetcher: async () => ({ status: 404, headers: {}, bytes: Buffer.alloc(0) }), fetcher: async () => { throw Error('Cobalt is not running'); },
     browser: { referenceMetadata: async () => oneVideo, captureReference: async () => { throw busy; } },
   }), error => error.code === 'BROWSER_BUSY');
+});
+
+// Codex review of 384a9b8 (P1): if the master list cannot be read, a download that finished stays Done (its own index too), so it is never fetched
+// again; the damaged master list is left as it is.
+test('a finished download stays Done when the master list cannot be read', async t => {
+  const x = await setup(t, { codes: ['One'] });
+  await mkdir(x.handoff.root, { recursive: true });
+  const master = join(x.handoff.root, 'index.json');
+  await writeFile(master, '{ broken');
+  await x.retry('One');
+  assert.equal(x.statuses().One, 'Done');
+  const own = JSON.parse(await readFile(join(x.handoff.root, 'One', 'index.json'), 'utf8'));
+  assert.equal(own.status, 'Done');
+  assert.equal(await readFile(master, 'utf8'), '{ broken', 'the damaged master list is untouched');
+});
+
+// Codex review of 384a9b8 (P2): a master list that is valid JSON but not a list object (null, false, 0, "") is not "missing" and is never replaced.
+test('a master list holding null, false, 0 or "" is never replaced', async t => {
+  const x = await setup(t, { codes: ['One'] });
+  await mkdir(x.handoff.root, { recursive: true });
+  const master = join(x.handoff.root, 'index.json');
+  for (const value of ['null', 'false', '0', '""']) {
+    await writeFile(master, value);
+    await assert.rejects(x.handoff.index(), /master list/i, value);
+    assert.equal(await readFile(master, 'utf8'), value, value);
+  }
 });
