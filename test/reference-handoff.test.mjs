@@ -38,3 +38,14 @@ test('manual Personafy send copies a chosen post and stays visible even when it 
   assert.equal(state.items[0].manual, true);
   assert.equal(h.rows()[0].manual, true);
 });
+
+// Owner, 20 Dec 2026: posts that were already in the "reference" collection when the hand-off was first switched on were never sent.
+// With "Also send older reference posts" on, each check fills its spare places with them (never ones Personafy has or had), and a
+// post taken from that backlog is then an ordinary new post: shown on screen, retried once automatically, never offered twice.
+test('older reference posts are sent from the baseline backlog only when the owner turns it on',async t=>{const x=await setup(t);x.store.import(['Old1','Old2','Old3','InDb'].map(code=>({...post(code),collections:['reference']})));x.store.setSetting('personafy-reference-audit-summary',{codes:['InDb']});x.store.setSetting('reference-handoff-handled',{codes:['WasInDb']});const sent=[];let fail='Old2';const h=new ReferenceHandoff({...x,audit:async()=>({database:'fixture',mediaRoot:'fixture',posts:[{code:'InDb',good:true}],checkedAt:'2026-12-20T00:00:00Z'}),browser:{collectSaved:async()=>({items:[post('New')]})},wait:async()=>{},acquire:async(job,options)=>{sent.push(job.code);if(job.code===fail)throw Error('Download failed');return acquisition(x.media)(job,options);}});
+ h.configure(true);await h.sync();assert.deepEqual(sent,['New'],'off by default: only the new post');
+ assert.equal(h.configure(true,true).backfill,true);sent.length=0;await h.sync();assert.deepEqual(sent.sort(),['Old1','Old2','Old3'],'backlog fills the spare places, never InDb (in Personafy now)');
+ const state=await h.status();assert.ok(state.items.some(i=>i.code==='Old2'&&i.status==='Failed'),'a failed backlog post is shown');
+ sent.length=0;fail=null;await h.sync();assert.deepEqual(sent,['Old2'],'retried once automatically, nothing sent twice');
+ sent.length=0;await h.sync();assert.deepEqual(sent,[]);assert.equal(h.configure(true).backfill,true,'saving the on/off switch keeps the backlog choice');assert.equal(h.configure(true,false).backfill,false);});
+test('the backlog respects the 30-per-check limit after new posts',async t=>{const x=await setup(t);x.store.import(Array.from({length:40},(_,i)=>({...post('Old'+i),collections:['reference']})));let count=0;const h=new ReferenceHandoff({...x,audit,browser:{collectSaved:async()=>({items:[post('NewA'),post('NewB')]})},wait:async()=>{},acquire:async(job,options)=>{count++;return acquisition(x.media)(job,options);}});h.configure(true,true);await h.sync();assert.equal(count,30);count=0;await h.sync();assert.equal(count,12);});

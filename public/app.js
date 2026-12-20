@@ -82,7 +82,7 @@ function renderResearchSendTools(){const all=$('research-select-all');if(all)all
 async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.length){researchMessage='Choose at least one result first.';syncResearchSelectAll();return;}const endpoint=kind==='personafy'?'/api/reference-handoff/send':'/api/coachlab/send',label=kind==='personafy'?'Personafy':'CoachLab';$('research-send-status').textContent='Sending to '+label+'…';try{const result=await action(endpoint,{ids});researchMessage=result.message||('Sent to '+label+'.');researchSelected.clear();syncResearchSelectAll();message(researchMessage);}catch(error){researchMessage=error.message;syncResearchSelectAll();}}
 async function runSavedResult(video,button,feedback){button.disabled=true;try{const preview=await action('/api/posts/analyze/preview',{id:video.id});if(window.confirm('Run again using saved text and current projects? Estimated DeepSeek cost: $'+preview.estimatedUSD.toFixed(4)+'.')){await action('/api/posts/analyze/confirm',{token:preview.token,confirmed:true});feedback.textContent='Analysis saved. Reopen the result to see the latest answers.';}else feedback.textContent='Cancelled. No paid call made.';}catch(error){feedback.textContent=error.message;}finally{button.disabled=savedRunState(state.videos.find(v=>v.id===video.id)||video,state).disabled;}}
 let handoffFingerprint='';
-$('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
+$('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked,backfill:$('reference-handoff-backfill').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
 $('reference-handoff-filter').onchange=()=>render();
 $('reference-handoff-stop').onclick=()=>action('/api/stop').then(()=>message('Stopping. It can take up to a minute to finish the current step.')).catch(()=>{});
 $('reference-handoff-retry-all').onclick=()=>action('/api/reference-handoff/retry',{id:'all'}).then(r=>message(r.message)).catch(()=>{});
@@ -108,7 +108,7 @@ function renderReferenceHandoff(value){
  const fingerprint=JSON.stringify([value.enabled,value.running,filter,items]);
  if(fingerprint!==handoffFingerprint){
   handoffFingerprint=fingerprint;
-  $('reference-handoff-enabled').checked=value.enabled;
+  $('reference-handoff-enabled').checked=value.enabled;$('reference-handoff-backfill').checked=Boolean(value.backfill);
   const shown=filterHandoffs(items,filter);
   $('reference-handoff-list').replaceChildren(...shown.map(item=>{
    const row=el('article',undefined,'reference-handoff-row');

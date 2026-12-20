@@ -111,7 +111,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         const items = links.map(raw => ({...normalizePastedPostUrl(raw),title:'Instagram video',collections:collection?[collection]:[]}));
         const addedIds=items.filter(item=>!store.get(item.shortcode)).map(item=>item.shortcode);return send(200,{...store.import(items),ids:items.map(item=>item.shortcode),addedIds});
       }
-      if(path==='/api/reference-handoff/settings')return send(200,referenceHandoff.configure(body.enabled));
+      if(path==='/api/reference-handoff/settings')return send(200,referenceHandoff.configure(body.enabled,body.backfill));
       if(path==='/api/posts/enrich'){
         if(!browserSession)throw Error('The Instagram browser is unavailable.');
         if(enrichment.running)throw Error('Captions and thumbnails are already loading.');
