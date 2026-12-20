@@ -131,12 +131,17 @@ test('a post whose own index cannot be rewritten stays Incomplete and is never d
   const { root, store } = await setup(t);
   let downloads = 0, failWrites = true;
   // The saved-posts scan offers the post again unless it is known as handled.
-  const browser = { collectSaved: async ({ known }) => ({ items: known('Back') ? [] : [{ id: 'Back', url: 'https://www.instagram.com/p/Back/' }] }) };
+  // A realistic scan item (Codex review of 1decbcf), and a record of whether the scan was told the post is already handled.
+  const seen = [];
+  const browser = { collectSaved: async ({ known }) => { seen.push(known('Back')); return { items: [{ shortcode: 'Back', url: 'https://www.instagram.com/p/Back/', originalUrl: 'https://www.instagram.com/p/Back/', caption: '' }] }; } };
   const h = new ReferenceHandoff({ store, root, browser, audit: async () => ({ posts: [] }), acquire: async () => { downloads++; throw Error('Instagram was contacted'); }, wait: async () => {},
     writePostIndex: async (path, value) => { if (failWrites) throw Object.assign(Error('locked'), { code: 'EBUSY' }); const { atomicJSON } = await import('../src/reference-media.mjs'); return atomicJSON(path, value); } });
   assert.equal((await h.status()).items[0].status, 'Incomplete');
   h.configure(true);
   await h.sync();
+  assert.equal(h.settings().enabled, true, 'the sync finished normally (a failed sync turns the hand-off off)');
+  assert.match(h.settings().message, /Reference check finished/);
+  assert.deepEqual(seen, [true], 'the scan was told the post is already handled');
   assert.equal(downloads, 0, 'its files are fine, so nothing is downloaded');
   assert.equal(h.rows()[0].reason, MISSING, 'still repairable locally');
   await assert.rejects(h.retry('all'), /No failed or incomplete/);
@@ -168,4 +173,15 @@ test('finding a post missing keeps disk-only posts in the master list', async (t
   assert.equal((await h.status()).items[0].status, 'Incomplete', 'the post was found missing');
   const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
   assert.ok(master.posts.some((p) => p.postCode === 'OnlyOnDisk'));
+});
+
+// Codex review of 1decbcf (P1): a master list that exists but cannot be read is never replaced; only a missing one counts as empty.
+test('a master list that cannot be read is left untouched', async (t) => {
+  const { h, root } = await setup(t);
+  const masterPath = join(root, 'index.json');
+  await writeFile(masterPath, '{ "posts": [ {"postCode": "OnlyOnDisk"');
+  await assert.rejects(h.index(), /master list/i);
+  assert.equal(await readFile(masterPath, 'utf8'), '{ "posts": [ {"postCode": "OnlyOnDisk"', 'the file was not replaced');
+  await h.status();
+  assert.equal(await readFile(masterPath, 'utf8'), '{ "posts": [ {"postCode": "OnlyOnDisk"', 'a status check does not replace it either');
 });
