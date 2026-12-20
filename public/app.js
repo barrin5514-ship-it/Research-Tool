@@ -6,6 +6,7 @@ import {displayRoutes,projectVideoIdeas,projectResultAnchor} from './result-rout
 import {lastRunOutcome} from './last-run.mjs';
 import {INPUT_LIMITS,validateImportFile} from './input-limits.mjs';
 import {nextBatch} from './batch-preview.mjs';
+import {switchKey,postJson} from './sync-controls.mjs';
 // Status words and the "hide sent" filter for the hand-off list.
 import {handoffLabel,filterHandoffs,handoffFilterText} from './handoff-view.mjs';
 import {thumbnailNode} from './thumbnail-view.mjs';
@@ -46,7 +47,7 @@ function renderPriceBanner(wishlist){const drops=wishlist?.drops,banner=$('price
 $('price-banner-dismiss').onclick=()=>action('/api/wishlist/drops/dismiss',{}).then(()=>{$('price-banner').hidden=true;}).catch(()=>{});
 let syncFingerprint='';
 let syncNowPending=false;
-$('sync-now').onclick=async()=>{syncNowPending=true;$('sync-now').disabled=true;$('sync-now-result').textContent='Checking saved posts…';try{const result=await action('/api/saved-sync/now');$('sync-now-result').textContent=result.message;}catch(error){$('sync-now-result').textContent=error.message;}finally{syncNowPending=false;renderSavedSync(state.savedSync);}};
+$('sync-now').onclick=async()=>{syncNowPending=true;$('sync-now').disabled=true;$('sync-now-result').textContent='Checking saved posts…';try{const result=await postJson('/api/saved-sync/now',{},{token:state.csrf});$('sync-now-result').textContent=result.message;}catch(error){$('sync-now-result').textContent=error.message;}finally{syncNowPending=false;await refresh().catch(()=>{});renderSavedSync(state.savedSync);}};
 $('sync-save').onclick=()=>action('/api/saved-sync/settings',{enabled:$('sync-enabled').checked,frequency:Number($('sync-frequency').value)}).then(()=>message('Auto-sync settings saved.')).catch(()=>{});
 function renderSavedSync(value){if(!value)return;$('sync-now').disabled=syncNowPending||busy||value.running||state.queue?.running||state.queue?.active>0||state.batch?.active||state.referenceHandoff?.running||state.wishlist?.running||state.rechecks?.running||state.combining?.running;const fingerprint=JSON.stringify([value.enabled,value.frequency]);if(fingerprint!==syncFingerprint){syncFingerprint=fingerprint;$('sync-enabled').checked=value.enabled;$('sync-frequency').value=String(value.frequency);}$('sync-status').textContent=(value.running?'Checking saved posts. ':value.message+' ')+(value.lastSynced?'Last synced: '+new Date(value.lastSynced).toLocaleString()+' · '+value.newPosts+' new posts.':'Last synced: Never.');$('sync-history').replaceChildren(...(value.logs||[]).map(log=>el('p',new Date(log.at).toLocaleString()+' — '+log.message)));}
 function openFullResult(video){const controls=el('div',undefined,'saved-run-controls');if(video.result?.summary){const run=el('button','Run again','secondary'),note=el('p',savedRunState(video,state).note,'small'),feedback=el('p');feedback.setAttribute('role','status');run.disabled=savedRunState(video,state).disabled;run.onclick=()=>runSavedResult(video,run,feedback);const details=el('button','Post details','secondary');details.onclick=()=>{if($('full-result').open)$('full-result').close();selectedPostId=video.id;singleRunPreview=null;location.hash='my-library';showView();renderPostDetail();$('library-post-detail').scrollIntoView({block:'start'});};controls.append(run,details,note,feedback);}$('full-result-content').replaceChildren(controls,card(video,{includeId:false,scope:'dialog'}));if(!$('full-result').open)$('full-result').showModal();}
@@ -82,6 +83,8 @@ function renderResearchSendTools(){const all=$('research-select-all');if(all)all
 async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.length){researchMessage='Choose at least one result first.';syncResearchSelectAll();return;}const endpoint=kind==='personafy'?'/api/reference-handoff/send':'/api/coachlab/send',label=kind==='personafy'?'Personafy':'CoachLab';$('research-send-status').textContent='Sending to '+label+'…';try{const result=await action(endpoint,{ids});researchMessage=result.message||('Sent to '+label+'.');researchSelected.clear();syncResearchSelectAll();message(researchMessage);}catch(error){researchMessage=error.message;syncResearchSelectAll();}}
 async function runSavedResult(video,button,feedback){button.disabled=true;try{const preview=await action('/api/posts/analyze/preview',{id:video.id});if(window.confirm('Run again using saved text and current projects? Estimated DeepSeek cost: $'+preview.estimatedUSD.toFixed(4)+'.')){await action('/api/posts/analyze/confirm',{token:preview.token,confirmed:true});feedback.textContent='Analysis saved. Reopen the result to see the latest answers.';}else feedback.textContent='Cancelled. No paid call made.';}catch(error){feedback.textContent=error.message;}finally{button.disabled=savedRunState(state.videos.find(v=>v.id===video.id)||video,state).disabled;}}
 let handoffFingerprint='';
+// The hand-off switches are redrawn only when their saved values change (owner, 20 Dec 2026).
+let handoffSwitchKey=null;
 $('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked,backfill:$('reference-handoff-backfill').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
 $('reference-handoff-filter').onchange=()=>render();
 $('reference-handoff-stop').onclick=()=>action('/api/stop').then(()=>message('Stopping. It can take up to a minute to finish the current step.')).catch(()=>{});
@@ -108,7 +111,7 @@ function renderReferenceHandoff(value){
  const fingerprint=JSON.stringify([value.enabled,Boolean(value.backfill),value.running,filter,items]);
  if(fingerprint!==handoffFingerprint){
   handoffFingerprint=fingerprint;
-  $('reference-handoff-enabled').checked=value.enabled;$('reference-handoff-backfill').checked=Boolean(value.backfill);
+  if(switchKey(value)!==handoffSwitchKey){handoffSwitchKey=switchKey(value);$('reference-handoff-enabled').checked=value.enabled;$('reference-handoff-backfill').checked=Boolean(value.backfill);}
   const shown=filterHandoffs(items,filter);
   $('reference-handoff-list').replaceChildren(...shown.map(item=>{
    const row=el('article',undefined,'reference-handoff-row');
