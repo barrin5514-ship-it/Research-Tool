@@ -105,7 +105,7 @@ function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#pe
 function renderReferenceHandoff(value){
  if(!value)return;
  const items=value.items||[],filter=$('reference-handoff-filter').value;
- const fingerprint=JSON.stringify([value.enabled,value.running,filter,items]);
+ const fingerprint=JSON.stringify([value.enabled,Boolean(value.backfill),value.running,filter,items]);
  if(fingerprint!==handoffFingerprint){
   handoffFingerprint=fingerprint;
   $('reference-handoff-enabled').checked=value.enabled;$('reference-handoff-backfill').checked=Boolean(value.backfill);
