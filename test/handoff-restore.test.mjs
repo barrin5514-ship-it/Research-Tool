@@ -3,7 +3,7 @@
 // without contacting Instagram. A file that is still wrong must keep the post Incomplete.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat, utimes, chmod } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -124,14 +124,48 @@ test('a master list with posts this database does not know is never rewritten by
   assert.ok(after.posts.some((p) => p.postCode === 'OnlyOnDisk'), 'the disk-only post is still listed');
 });
 
-// Codex review of e4911cf (P2): a post is Done again only once its own index.json has been rewritten; if that write fails, it stays Incomplete so
-// a later check can repair it.
-test('a post whose own index cannot be rewritten stays Incomplete', async (t) => {
+// Codex review of e4911cf (P2) and 4a604f4 (P2, P3): a post is Done again only once its own index.json has been rewritten. If that write fails, it
+// stays Incomplete for a later local repair, and no sync or Retry downloads it again, since its files are fine. The failure is injected, so the test
+// works the same on every system.
+test('a post whose own index cannot be rewritten stays Incomplete and is never downloaded again', async (t) => {
+  const { root, store } = await setup(t);
+  let downloads = 0, failWrites = true;
+  // The saved-posts scan offers the post again unless it is known as handled.
+  const browser = { collectSaved: async ({ known }) => ({ items: known('Back') ? [] : [{ id: 'Back', url: 'https://www.instagram.com/p/Back/' }] }) };
+  const h = new ReferenceHandoff({ store, root, browser, audit: async () => ({ posts: [] }), acquire: async () => { downloads++; throw Error('Instagram was contacted'); }, wait: async () => {},
+    writePostIndex: async (path, value) => { if (failWrites) throw Object.assign(Error('locked'), { code: 'EBUSY' }); const { atomicJSON } = await import('../src/reference-media.mjs'); return atomicJSON(path, value); } });
+  assert.equal((await h.status()).items[0].status, 'Incomplete');
+  h.configure(true);
+  await h.sync();
+  assert.equal(downloads, 0, 'its files are fine, so nothing is downloaded');
+  assert.equal(h.rows()[0].reason, MISSING, 'still repairable locally');
+  await assert.rejects(h.retry('all'), /No failed or incomplete/);
+  assert.equal(downloads, 0);
+  failWrites = false;
+  assert.equal((await h.status()).items[0].status, 'Done', 'repaired once the index can be written');
+});
+
+// Codex review of 4a604f4 (P1): every rewrite of the master list keeps posts listed on disk that this database does not know, including the rewrite
+// after a restore and the one after a post is found missing.
+async function addDiskOnly(root) {
+  const masterPath = join(root, 'index.json');
+  let master; try { master = JSON.parse(await readFile(masterPath, 'utf8')); } catch { master = { schemaVersion: HANDOFF_SCHEMA_VERSION, kind: 'personafy-reference-handoff', posts: [] }; }
+  master.posts.push({ postCode: 'OnlyOnDisk', sourceUrl: 'https://www.instagram.com/p/OnlyOnDisk/', status: 'Done', index: 'OnlyOnDisk/index.json', postedAt: '2020-01-01T00:00:00Z' });
+  await writeFile(masterPath, JSON.stringify(master));
+}
+test('a restore keeps disk-only posts in the master list', async (t) => {
   const { h, root } = await setup(t);
-  const own = join(root, 'Back', 'index.json');
-  await chmod(own, 0o444);
-  t.after(() => chmod(own, 0o666).catch(() => {}));
-  const state = await h.status();
-  assert.equal(state.items[0].status, 'Incomplete');
-  assert.equal(h.rows()[0].status, 'Incomplete');
+  await addDiskOnly(root);
+  assert.equal((await h.status()).items[0].status, 'Done', 'the restore ran');
+  const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
+  assert.deepEqual(master.posts.map((p) => p.postCode), ['Back', 'OnlyOnDisk']);
+});
+test('finding a post missing keeps disk-only posts in the master list', async (t) => {
+  const { h, root, file } = await setup(t);
+  await h.status();
+  await addDiskOnly(root);
+  await rm(file);
+  assert.equal((await h.status()).items[0].status, 'Incomplete', 'the post was found missing');
+  const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
+  assert.ok(master.posts.some((p) => p.postCode === 'OnlyOnDisk'));
 });
