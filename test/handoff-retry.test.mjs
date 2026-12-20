@@ -187,6 +187,9 @@ test('a finished download stays Done when the master list cannot be read', async
   const own = JSON.parse(await readFile(join(x.handoff.root, 'One', 'index.json'), 'utf8'));
   assert.equal(own.status, 'Done');
   assert.equal(await readFile(master, 'utf8'), '{ broken', 'the damaged master list is untouched');
+  // Codex review of ac10c5d: the final message still says the master list needs attention, instead of only "sent".
+  assert.match(x.handoff.settings().message, /master list/i);
+  assert.match(x.handoff.settings().message, /1 of 1 sent/);
 });
 
 // Codex review of 384a9b8 (P2): a master list that is valid JSON but not a list object (null, false, 0, "") is not "missing" and is never replaced.

@@ -65,7 +65,7 @@ export class ReferenceHandoff{
  const complete=result.complete&&files.length>0&&files.length===result.expected;const previous=record.files||[];
  // Say what kind of post this is, based on the files actually saved (replaces any old value).
  const postType=Math.max(files.length,Number(result.expected)||0)>1?'carousel':files[0]?(files[0].kind==='video'?'video':'photo'):null;
- record={...record,postType,status:complete?'Done':(files.length||result.photoOnly)?'Incomplete':'Failed',reason:complete?null:result.reason||'No usable full media could be confirmed.',caption:result.meta?.caption||'',captionSource:result.meta?.captionSource||'not_available',postedAt:result.meta?.postedAt||null,savedAt:new Date(this.now()).toISOString(),method:result.method,expectedItems:result.expected,complete,files};await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,...record});this.save(record);/* The post itself is done and saved; a master list that cannot be read is reported, never a reason to undo the post (Codex review of 384a9b8). */await this.index().catch(error=>this.say(error?.message||'The hand-off master list could not be updated.'));if(files.length)for(const old of previous){if(files.some(f=>f.name===old.name)||!/^media-\d+\.(?:jpg|png|webp|gif|bmp|mp4|webm)$/.test(old.name))continue;try{await safeDirectory(folder);const obsolete=join(folder,old.name),info=await lstat(obsolete);if(info.isFile()&&!info.isSymbolicLink())await unlink(obsolete);}catch{}}
+ record={...record,postType,status:complete?'Done':(files.length||result.photoOnly)?'Incomplete':'Failed',reason:complete?null:result.reason||'No usable full media could be confirmed.',caption:result.meta?.caption||'',captionSource:result.meta?.captionSource||'not_available',postedAt:result.meta?.postedAt||null,savedAt:new Date(this.now()).toISOString(),method:result.method,expectedItems:result.expected,complete,files};await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,...record});this.save(record);/* The post itself is done and saved; a master list that cannot be read is reported, never a reason to undo the post (Codex review of 384a9b8). */await this.index().catch(error=>{this.indexProblem=error?.message||'The hand-off master list could not be updated.';this.say(this.indexProblem);});if(files.length)for(const old of previous){if(files.some(f=>f.name===old.name)||!/^media-\d+\.(?:jpg|png|webp|gif|bmp|mp4|webm)$/.test(old.name))continue;try{await safeDirectory(folder);const obsolete=join(folder,old.name),info=await lstat(obsolete);if(info.isFile()&&!info.isSymbolicLink())await unlink(obsolete);}catch{}}
  }catch(error){
    // A busy browser would fail every later post too, so it ends the run.
    if(error?.code==='BROWSER_BUSY')error.handoffStop=true;
@@ -79,7 +79,7 @@ export class ReferenceHandoff{
  say(message){this.store.setSetting('reference-handoff',{...this.settings(),message});}
  // Sends posts one at a time at a slow pace, and keeps count so the result can be reported.
  async runPosts(records,{label,manual=false,skip=()=>null}){
-  const total=records.length;let tried=0,sent=0,empty=0,stopped=null,started=false;
+  const total=records.length;let tried=0,sent=0,empty=0,stopped=null,started=false;this.indexProblem=null;
   const halted=()=>manual?this.stopping:!this.active();
   for(const [index,record] of records.entries()){
    if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}
@@ -99,7 +99,9 @@ export class ReferenceHandoff{
  }
  // The final line after a run: how many were sent, and why it stopped early if it did.
  report(label,{total,tried,sent,stopped}){
-  this.say(stopped?label+' stopped after '+tried+' of '+total+': '+stopped+' '+sent+' sent.':label+' finished: '+sent+' of '+total+' sent, '+(total-sent)+' not sent.');
+  // A master list that could not be updated is still said at the end (Codex review of ac10c5d): the posts are Done, but the list needs attention.
+  const problem=this.indexProblem?' '+this.indexProblem:'';this.indexProblem=null;
+  this.say((stopped?label+' stopped after '+tried+' of '+total+': '+stopped+' '+sent+' sent.':label+' finished: '+sent+' of '+total+' sent, '+(total-sent)+' not sent.')+problem);
  }
  // Copies chosen posts into the same hand-off folder without turning on auto-sync.
  async sendSelected(ids){
