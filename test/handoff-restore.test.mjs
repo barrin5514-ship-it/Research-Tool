@@ -3,7 +3,7 @@
 // without contacting Instagram. A file that is still wrong must keep the post Incomplete.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -33,7 +33,7 @@ async function setup(t) {
   const record = { code: 'Back', url: 'https://www.instagram.com/p/Back/', status: 'Incomplete', complete: false, reason: MISSING, expectedItems: 1, files, postedAt: '2026-11-01T00:00:00Z' };
   await writeFile(join(folder, 'index.json'), JSON.stringify({ schemaVersion: HANDOFF_SCHEMA_VERSION, postCode: 'Back', ...record, status: 'Done', complete: true }));
   h.save(record);
-  return { h, root, file };
+  return { h, root, file, store };
 }
 
 test('a post marked "missing" becomes Done again once its files pass the full check, with no Instagram call', async (t) => {
@@ -61,4 +61,52 @@ test('a post that is Incomplete for another reason is left alone', async (t) => 
   const { h } = await setup(t);
   h.save({ ...h.rows()[0], reason: 'Item 2 is a video on Instagram, but the saved file was a picture, so it was refused.' });
   assert.equal((await h.status()).items[0].status, 'Incomplete');
+});
+
+// Codex review of 802b0bc (P1): a file checked earlier and then swapped for different bytes of the same size and date must not slip through on the
+// remembered check; restoring always re-reads the file's SHA-256.
+test('restoring re-checks the fingerprint even when the same file was checked before', async (t) => {
+  const { h, file } = await setup(t);
+  // A whole-second file date, so it can be put back exactly after the swap (Windows keeps sub-millisecond dates otherwise).
+  const pinned = new Date('2026-11-30T12:00:00Z');
+  await utimes(file, pinned, pinned);
+  const row = { ...h.rows()[0] }; row.files = row.files.map((f) => ({ ...f, validatedMtime: undefined })); h.save(row);
+  assert.equal(await h.good({ ...row, status: 'Done', complete: true, reason: null }, { anyIndexStatus: true }), true, 'checked once and remembered');
+  const bytes = await readFile(file); bytes[bytes.length - 1] ^= 0xff; await writeFile(file, bytes);
+  await utimes(file, pinned, pinned);
+  const state = await h.status();
+  assert.equal(state.items[0].status, 'Incomplete', 'a swapped file never counts as Done');
+});
+
+// Codex review of 802b0bc (P2): a scheduled sync or a Retry must restore a recovered post first, never download it again.
+test('a scheduled sync and Retry restore a recovered post before anything is downloaded', async (t) => {
+  const { root, store } = await setup(t);
+  let downloads = 0;
+  const h = new ReferenceHandoff({ store, root, browser: { collectSaved: async () => ({ items: [] }) }, audit: async () => ({ posts: [] }), acquire: async () => { downloads++; throw Error('Instagram was contacted'); }, wait: async () => {} });
+  h.configure(true);
+  await h.sync();
+  assert.equal(h.rows()[0].status, 'Done'); assert.equal(downloads, 0);
+  const again = new ReferenceHandoff({ store, root, browser: { collectSaved: async () => ({ items: [] }) }, audit: async () => ({ posts: [] }), acquire: async () => { downloads++; throw Error('Instagram was contacted'); }, wait: async () => {} });
+  store.setSetting('reference-handoff', { ...again.settings(), enabled: true });
+  again.save({ ...again.rows()[0], status: 'Incomplete', complete: false, reason: MISSING });
+  await assert.rejects(again.retry('all'), /No failed or incomplete/);
+  assert.equal(again.rows()[0].status, 'Done'); assert.equal(downloads, 0);
+});
+
+// Codex review of 802b0bc (P2): an index.json written in the old order (by post code) is rewritten newest first, even when every post is healthy.
+test('an existing master list in the old order is rewritten newest first', async (t) => {
+  const { h, root } = await setup(t);
+  await h.status();
+  const back = h.rows()[0];
+  const folder = join(root, 'Zed'); await mkdir(folder, { recursive: true });
+  await copyFile(join(root, 'Back', back.files[0].name), join(folder, back.files[0].name));
+  const info = await lstat(join(folder, back.files[0].name));
+  const zed = { ...back, code: 'Zed', url: 'https://www.instagram.com/p/Zed/', postedAt: '2026-12-10T00:00:00Z', files: [{ ...back.files[0], validatedMtime: info.mtimeMs }] };
+  await writeFile(join(folder, 'index.json'), JSON.stringify({ schemaVersion: HANDOFF_SCHEMA_VERSION, postCode: 'Zed', ...zed }));
+  h.save(zed);
+  const old = { schemaVersion: HANDOFF_SCHEMA_VERSION, kind: 'personafy-reference-handoff', updatedAt: '2026-11-28T00:00:00Z', posts: ['Back', 'Zed'].map((code) => ({ postCode: code, sourceUrl: `https://www.instagram.com/p/${code}/`, status: 'Done', index: `${code}/index.json` })) };
+  await writeFile(join(root, 'index.json'), JSON.stringify(old));
+  await h.status();
+  const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
+  assert.deepEqual(master.posts.map((p) => p.postCode), ['Zed', 'Back']);
 });
