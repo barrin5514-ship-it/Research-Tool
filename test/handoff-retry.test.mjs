@@ -203,3 +203,16 @@ test('a master list holding null, false, 0 or "" is never replaced', async t => 
     assert.equal(await readFile(master, 'utf8'), value, value);
   }
 });
+
+// Codex review of 43062b9 (P3): a master-list problem that clears up during the run is not reported at the end.
+test('a temporary master-list problem that clears up is not reported at the end', async t => {
+  const x = await setup(t, { codes: ['One', 'Two'] });
+  await mkdir(x.handoff.root, { recursive: true });
+  const master = join(x.handoff.root, 'index.json');
+  await writeFile(master, '{ broken');
+  const original = x.handoff.acquire;
+  x.handoff.acquire = async (job, options) => { const out = await original(job, options); if (job.code === 'Two') await rm(master, { force: true }); return out; };
+  await x.retry('all');
+  assert.deepEqual(x.statuses(), { One: 'Done', Two: 'Done' });
+  assert.doesNotMatch(x.handoff.settings().message, /master list/i);
+});
