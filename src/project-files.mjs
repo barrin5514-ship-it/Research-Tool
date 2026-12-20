@@ -8,8 +8,8 @@ import { homedir } from 'node:os';
 // The folder is built from whoever is signed in, so no personal user name is written in this public file.
 const HOME = homedir().replace(/\\/g, '/');
 export const PROJECT_ROOTS = Object.freeze({
-  Personafy: `${HOME}/Documents/ChatGPT/Persona Phi`,
-  'Dev Squad AI': `${HOME}/OneDrive/Desktop/Next Chapter Projects/DevSquadAI`,
+  Personafy: `${HOME}/Documents/Codex/BoloApps/Persona Phi`,
+  'Dev Squad AI': `${HOME}/Documents/Codex/BoloApps/DevSquadAI`,
   'Sims 4 Upgrades': `${HOME}/Documents/ChatGPT/Sims4`,
 });
 

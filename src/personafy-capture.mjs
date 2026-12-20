@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The folder is built from whoever is signed in, so no personal user name is written in this public file.
-export const DEFAULT_PERSONAFY_MEDIA_DIR = `${homedir().replace(/\\/g, '/')}/Documents/ChatGPT/Persona Phi/src/media/`;
+// On this laptop Personafy lives in Documents/Codex/BoloApps (it was Documents/ChatGPT on the old PC).
+export const DEFAULT_PERSONAFY_MEDIA_DIR = `${homedir().replace(/\\/g, '/')}/Documents/Codex/BoloApps/Persona Phi/src/media/`;
 
 // RESEARCH_PERSONAFY_MEDIA_DIR can point somewhere else if the folder ever moves.
 export const personafyMediaDir = () => process.env.RESEARCH_PERSONAFY_MEDIA_DIR || DEFAULT_PERSONAFY_MEDIA_DIR;

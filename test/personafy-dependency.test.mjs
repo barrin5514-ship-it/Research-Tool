@@ -19,7 +19,7 @@ import { ReferenceHandoff } from '../src/reference-handoff.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 // Built from the signed-in user's home folder, so no personal name is written here.
-const REAL_DIR = `${homedir().replace(/\\/g, '/')}/Documents/ChatGPT/Persona Phi/src/media/`;
+const REAL_DIR = `${homedir().replace(/\\/g, '/')}/Documents/Codex/BoloApps/Persona Phi/src/media/`;
 const NAMES_THE_PROBLEM = /Personafy capture file .*browser-capture\.ts/;
 const isDependencyError = error => error.code === 'PERSONAFY_CAPTURE_UNAVAILABLE' && /Personafy capture file/.test(error.message);
 

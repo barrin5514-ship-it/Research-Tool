@@ -1669,3 +1669,16 @@ Step 5: the history report is kept on the owner's computer. History was not rewr
 Step 6: the other 12 Sent posts were backed up and re-checked one a minute. All 12 passed the new rules; only 1 old copy had been right (5 carousels held one picture, 6 videos were stills). Sent 17, Failed 1. All 17 pass a read-only file check. One real 5-picture carousel was compared with the page's own slides: 5 of 5 matched in order. Personafy already holds 16 of the 17 from older link downloads and its importer would skip them. AI calls unchanged at 107. Details: docs/RECHECK_12_20261128.txt.
 
 Push: held. The older unpushed commits still contain private items that the cleanup commit cannot remove from history, so publishing them needs the owner's decision.
+
+## 2026-12-20 - New laptop: paths, hand-off date order, restore "missing" posts
+
+User: Personafy is the AI influencer studio; on this Acer laptop find Personafy and the Research Tool, fix old-PC paths, add sorting by date to the existing Reference hand-off (no new scraper, no Instagram password), keep it free and local. Owner approved the spec "as recommended".
+
+Done:
+- Paths: Personafy now lives at Documents/Codex/BoloApps/Persona Phi (was Documents/ChatGPT/Persona Phi) in personafy-capture.mjs, cobalt-personafy-control.mjs, personafy-references.mjs and project-files.mjs; their tests expect the new place. The Sims4 entry was left: that folder is not on this laptop.
+- Date order: the hand-off list (index.json and the screen) is newest first: posted date, then saved date, undated last, ties by post code (newestFirst in reference-handoff.mjs).
+- Restore: on the new laptop all 24 saved posts showed "The saved copy is missing or no longer opens." because they were checked before the files were copied over. A post marked that way now counts as Done again only when every file passes the full check (size, date and SHA-256). Nothing is downloaded and Instagram is not contacted. A file that changed stays Incomplete; other reasons are left alone. Rehearsed on copies of the database and the folder: 24 Done, 1 Failed (as before).
+
+Tests: new tests failed first (handoff-date-sort, handoff-restore, the two path tests), then passed. Full suite output: docs/FULL_TEST_OUTPUT_20261220_ACER_HANDOFF.txt.
+
+Not in this commit: src/server.mjs and src/acer-vision.mjs (other uncommitted work on this laptop). Push: not done, as asked.

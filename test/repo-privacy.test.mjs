@@ -32,9 +32,9 @@ test('the default folders still follow the signed-in user\'s home folder', async
   const { DEFAULT_PERSONAFY_MEDIA_DIR } = await import('../src/personafy-capture.mjs');
   const { PERSONAFY_REFERENCE_DB, PERSONAFY_MEDIA_ROOT } = await import('../src/personafy-references.mjs');
   const { HANDOFF_ROOT } = await import('../src/reference-media.mjs');
-  assert.equal(DEFAULT_PERSONAFY_MEDIA_DIR, home + 'Documents/ChatGPT/Persona Phi/src/media/');
-  assert.equal(PERSONAFY_REFERENCE_DB, home + 'Documents/ChatGPT/Persona Phi/data/personafy.db');
-  assert.equal(PERSONAFY_MEDIA_ROOT, home + 'Documents/ChatGPT/Persona Phi/data/media');
+  assert.equal(DEFAULT_PERSONAFY_MEDIA_DIR, home + 'Documents/Codex/BoloApps/Persona Phi/src/media/');
+  assert.equal(PERSONAFY_REFERENCE_DB, home + 'Documents/Codex/BoloApps/Persona Phi/data/personafy.db');
+  assert.equal(PERSONAFY_MEDIA_ROOT, home + 'Documents/Codex/BoloApps/Persona Phi/data/media');
   assert.equal(HANDOFF_ROOT, home + 'Documents/Personafy-Handoff/references');
 });
 
