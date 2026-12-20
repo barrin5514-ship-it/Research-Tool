@@ -152,3 +152,13 @@ test('the sync message says how many collections were checked, so a total miss i
   const none = await syncOnce(t, pretendInstagram({ allPosts: ['Fresh', 'Known'], collections: [] }));
   assert.equal(none.result.message, 'Found 1 new posts. No analysis started. Checked 0 collections; 0 of the new posts were in one.');
 });
+
+// Codex audit, 20 Dec 2026 (finding 4): after a check reads its full thirty, the next one reads past known posts and gets the rest.
+test('after a capped check, the next check gets the posts left over', async t => {
+  const codes = Array.from({ length: 45 }, (_, i) => 'Many' + i);
+  const instagram = pretendInstagram({ allPosts: codes, collections: [] });
+  const { store, sync } = await syncOnce(t, instagram, { known: [] });
+  assert.equal(store.list().length, 30);
+  await sync.syncNow();
+  assert.equal(store.list().length, 45, 'the 15 left over arrive on the next check');
+});
