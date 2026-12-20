@@ -3,7 +3,7 @@
 // without contacting Instagram. A file that is still wrong must keep the post Incomplete.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat, utimes } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile, lstat, utimes, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -109,4 +109,29 @@ test('an existing master list in the old order is rewritten newest first', async
   await h.status();
   const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
   assert.deepEqual(master.posts.map((p) => p.postCode), ['Zed', 'Back']);
+});
+
+// Codex review of e4911cf (P1): opening the dashboard must never drop a post that is on disk but not (yet) in this computer's database, for example
+// on a new computer whose database is still being restored. Only a list holding exactly the known posts, in the old order, is rewritten.
+test('a master list with posts this database does not know is never rewritten by a status check', async (t) => {
+  const { h, root } = await setup(t);
+  await h.status();
+  const master = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
+  master.posts.push({ postCode: 'OnlyOnDisk', sourceUrl: 'https://www.instagram.com/p/OnlyOnDisk/', status: 'Done', index: 'OnlyOnDisk/index.json' });
+  await writeFile(join(root, 'index.json'), JSON.stringify(master));
+  await h.status();
+  const after = JSON.parse(await readFile(join(root, 'index.json'), 'utf8'));
+  assert.ok(after.posts.some((p) => p.postCode === 'OnlyOnDisk'), 'the disk-only post is still listed');
+});
+
+// Codex review of e4911cf (P2): a post is Done again only once its own index.json has been rewritten; if that write fails, it stays Incomplete so
+// a later check can repair it.
+test('a post whose own index cannot be rewritten stays Incomplete', async (t) => {
+  const { h, root } = await setup(t);
+  const own = join(root, 'Back', 'index.json');
+  await chmod(own, 0o444);
+  t.after(() => chmod(own, 0o666).catch(() => {}));
+  const state = await h.status();
+  assert.equal(state.items[0].status, 'Incomplete');
+  assert.equal(h.rows()[0].status, 'Incomplete');
 });
