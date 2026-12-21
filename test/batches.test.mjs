@@ -39,7 +39,7 @@ test('local batch previews and processes only selected posts without DeepSeek',a
 // Exercise the same two HTTP requests made by Start batch, with an in-memory library.
 test('Acer local preview and start routes accept a local queue only',async t=>{
  const {createApp}=await import('../src/server.mjs');
- const {store,queue,controller,calls}=await setup(t,{processor:async()=>({status:'completed',result:{summary:'Example'}})});
+ const {store,queue,controller,calls}=await setup(t,{processor:async()=>({status:'completed',result:{summary:'Example',provenance:{provider:'local'}}})});
  const server=createApp({store,queue,batches:controller,researchProvider:'local',localAIEnabled:true});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -55,7 +55,11 @@ test('Acer local preview and start routes accept a local queue only',async t=>{
   assert.equal(queue.running,false);
   assert.equal((await send('/api/start')).status,200);
   await until(()=>!queue.running&&!queue.active.size,queue);
-  assert.equal((await controller.status()).done,3);
+  // Failed posts also count as finished, so verify the individual outcomes.
+  const result=await controller.status();
+  assert.equal(result.done,3);
+  assert.ok(result.posts.every(post=>post.label==='Done'));
+  assert.equal(store.list().filter(video=>video.status==='completed').length,3);
   assert.equal(calls(),0);
  }finally{
   await server.maintenanceClose();
