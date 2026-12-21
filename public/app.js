@@ -223,10 +223,21 @@ function render(){
   }
   if(!collectionPicker.selectedOptions.length&&collectionPicker.options.length)collectionPicker.options[0].selected=true;
   collectionPicker.dataset.previous=JSON.stringify([...collectionPicker.selectedOptions].map(o=>o.value));
-  if(state.researchProvider==='local')$('batch-help').textContent='Review the number of posts before starting local analysis. No paid API calls.';
-  const preview=nextBatch(state.videos,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
+  if(state.researchProvider==='local')$('batch-help').textContent=$('split-analysis').checked
+    ?'Review the marked posts, data sharing and maximum cost before approving DeepSeek.'
+    :'Ready files can run two at a time. Unchanged analyses are reused unless you choose reanalysis.';
+  const local=state.researchProvider==='local';
+  $('analysis-options').hidden=!local;
+  if(!state.splitAvailable)$('split-analysis').checked=false;
+  $('analysis-options').disabled=batchPending||q.running||q.active>0;
+  $('split-analysis').disabled=!state.splitAvailable;
+  $('split-description').textContent=state.splitAvailable?'Local by default. A split sends text and source links for marked posts to DeepSeek after confirmation. Limit $0.01 per marked post.':'Local only. Paid split is unavailable in this session.';
+  const retry=local&&$('failed-only').checked;
+  const candidates=retry?state.videos.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0})):state.videos;
+  const preview=nextBatch(candidates,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
   const previewScroll=$('batch-preview').scrollTop;
-  $('batch-preview').replaceChildren(...preview.map(video=>{const row=el('li');row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
+  $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&$('split-analysis').checked&&index%2)row.append(el('strong','DeepSeek · paid '));
+  row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
   $('batch-preview').scrollTop=previewScroll;
   $('batch-preview-count').textContent=preview.length+' posts in the next batch'+(q.running||q.active?' — updates as the current run finishes.':'.');
   if(!preview.length)$('batch-preview').append(el('li','No posts are ready in these collections.'));
@@ -236,7 +247,7 @@ function render(){
 
   const progress=`${batchState} · ${batch?.done??q.done??0} of ${batch?.total??q.batchSize??0} done · ${costText}`;
   $('batch-progress').textContent=progress+(q.running?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':'');
-  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));return row;}));
+  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));return row;}));
   if(!posts.length)$('batch-posts').append(el('li','Choose a collection and start a batch to see its posts.','small'));
   $('pause').disabled=!q.running&&!q.active&&!state.rechecks?.running;
   const money=spendingCards(state.spending,state.balance);
@@ -245,7 +256,7 @@ function render(){
   $('deepseek-balance').textContent=money.balance;$('balance-updated').textContent=money.updated;$('balance-extra').textContent=money.balanceExtra;
 
   for(const id of ['batch-size','batch-collection'])$(id).disabled=batchPending||q.running||q.active>0;
-  $('queue-state').textContent=q.stopReason||'One post at a time. Finished summaries appear below automatically.';
+  $('queue-state').textContent=q.stopReason||'Downloads stay paced. Ready files can run alongside another post.';
   $('start').disabled=batchPending||q.running||q.active>0||state.rechecks?.running||state.combining?.running||state.applying?.running;
   $('combine-status').textContent=state.combining?.running?'Combining saved ideas for '+state.combining.project+'…':state.combining?.error||'';
   $('recheck-status').textContent=state.rechecks?.running?`Re-checking ${state.rechecks.project}: ${state.rechecks.done} of ${state.rechecks.total} done · estimated spend USD ${state.rechecks.costUSD.toFixed(6)}`:state.rechecks?.error||'';
@@ -312,35 +323,54 @@ $('import').onclick=async()=>{try{const files=[...$('files').files];if(!files.le
 $('add-links').onclick=async()=>{const button=$('add-links');if(button.disabled)return;button.disabled=true;highlightedLinks=new Set();try{await submitLinks({links:$('links').value,collection:$('manual-collection').value,request:body=>action('/api/links',body),show:text=>{$('links-feedback').textContent=text;},accepted:result=>{highlightedLinks=new Set(result.ids||[]);const picker=$('batch-collection');const ids=new Set(result.ids||[]),eligible=state.videos.filter(v=>ids.has(v.id)&&['pending','retry_wait'].includes(v.status));if(!eligible.length)return 'Open its saved result, or queue another analysis if needed.';if(eligible.every(v=>collectionExcluded(v,state.excludedCollections||[])))return 'Saved in an excluded collection; include it to see it in the preview.';const chosen=[...picker.selectedOptions].map(o=>o.value),inFilter=eligible.every(v=>chosen.includes('All')||chosen.some(name=>v.collections.includes(name)||name==='Unassigned'&&!v.collections.length));if(!inFilter)for(const option of picker.options)option.selected=option.value==='All';render();const item=[...$('batch-preview').children].find(row=>ids.has(row.dataset.videoId));if(!item)return 'It is waiting in My library; the preview shows the next selected posts.';return !inFilter?'Preview now shows all collections so this link is visible.':'Highlighted in Next batch preview.';}});}finally{button.disabled=false;}};
 $('research-filter').onchange=()=>{resultFilter=$('research-filter').value;render();};
 $('batch-size').onchange=()=>render();
+for(const id of ['failed-only','force-analysis','split-analysis'])$(id).onchange=()=>render();
 $('batch-collection').onchange=()=>{const picker=$('batch-collection');const values=[...picker.selectedOptions].map(o=>o.value),previous=JSON.parse(picker.dataset.previous||'[]');if(values.includes('All')&&!previous.includes('All'))for(const option of picker.options)option.selected=option.value==='All';else if(values.length>1)for(const option of picker.options)if(option.value==='All')option.selected=false;render();};
 // Keep progress, cancellation and errors beside Start, even on long library pages.
 $('start').onclick=async()=>{
   if(batchPending||!state)return;
   const feedback=$('batch-feedback');
   const body={size:Number($('batch-size').value),collection:[...$('batch-collection').selectedOptions].map(o=>o.value)};
+  if(state.researchProvider==='local'){
+    body.failedOnly=$('failed-only').checked;
+    body.force=$('force-analysis').checked;
+    body.split=$('split-analysis').checked;
+  }
   batchPending=true;
+  $('analysis-options').disabled=true;
   for(const id of ['start','batch-size','batch-collection'])$(id).disabled=true;
-  feedback.textContent='Checking waiting posts…';
+  feedback.textContent=body.failedOnly?'Checking failed posts…':'Checking waiting posts…';
   try{
     const preview=await action('/api/batch/preview',body,false);
-    const cost=state.researchProvider==='local'?'Local analysis.':'Estimated cost up to $'+preview.estimatedUSD.toFixed(4)+'.';
-    if(!window.confirm('Start '+preview.count+' posts? '+cost+' '+preview.note)){
+    const cost=state.researchProvider==='local'&&!body.split?'Local analysis.':'Estimated cost up to $'+preview.estimatedUSD.toFixed(4)+'.';
+    const titles=preview.paidTitles?.length?'\nPaid posts:\n'+preview.paidTitles.join('\n'):'';
+    if(!window.confirm('Start '+preview.count+' posts? '+cost+' '+preview.note+titles)){
       feedback.textContent='Batch cancelled. No posts started.';
       return;
     }
     feedback.textContent='Starting batch…';
+    if(preview.token)Object.assign(body,{token:preview.token,confirmed:true});
     await action('/api/start',body,false);
+    $('split-analysis').checked=false;
+    $('force-analysis').checked=false;
     feedback.textContent='Batch started. See progress below.';
     try{await refresh();}catch{feedback.textContent='Batch started. Reload to check progress.';}
   }catch(error){feedback.textContent=error.message;}
   finally{
     batchPending=false;
     const blocked=state.queue.running||state.queue.active>0;
+    $('analysis-options').disabled=blocked;
     $('start').disabled=blocked||state.rechecks?.running||state.combining?.running||state.applying?.running;
     for(const id of ['batch-size','batch-collection'])$(id).disabled=blocked;
   }
 };
-$('pause').onclick=()=>action('/api/stop').then(()=>message('Stopping after the current video; no further videos will start.')).catch(()=>{});
+$('pause').onclick=async()=>{
+  const feedback=$('batch-feedback');
+  feedback.textContent='Stopping…';
+  try{
+    await action('/api/stop');
+    feedback.textContent='Stopped new work. Active posts will finish.';
+  }catch(error){feedback.textContent=error.message;}
+};
 $('refresh-balance').onclick=()=>action('/api/balance').then(()=>message('DeepSeek balance refreshed. No research request was made.')).catch(()=>{});
 $('instagram-connect').onclick=()=>action('/api/instagram/connect').then(r=>{if(r)message(r.message);}).catch(()=>{});
 $('instagram-confirm').onclick=()=>action('/api/instagram/confirm').then(r=>{if(r)message(r.message);}).catch(()=>{});

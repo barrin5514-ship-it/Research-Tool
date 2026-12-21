@@ -1688,3 +1688,11 @@ Not in this commit: src/server.mjs and src/acer-vision.mjs (other uncommitted wo
 Reproduced Start batch returning HTTP 400 with the error outside the viewport. Enabled preview and queueing for an explicitly local analyzer, with zero paid calls. Added inline feedback and guarded the controls during confirmation. Preserved collection selections during polling, removed duplicate rendering and fixed mobile navigation focus and Escape.
 
 All 388 tests passed. See docs/acer-batch-regression.txt. Isolated Chrome tests covered cancellation, three selected posts, desktop and mobile navigation. A synthetic transcript passed through the local model. After the idle restart all 1,277 saved IDs matched and a preview of three posts returned zero cost. No real saved posts were started. The existing on-demand model loader changes remain outside this commit.
+
+## Approved Acer performance follow-up
+
+Plan approved for paced acquisition, two independent analysis slots, guarded text-only split, unchanged-answer reuse, manual reanalysis and failed-only retries. The Acer launcher uses local mode. The saved DeepSeek provider configuration is intact. The updated Research Local.cmd uses --require ./scripts/acer-local.cjs with RESEARCH_SPLIT_AVAILABLE=1. The on-demand vision loader now shares a single model lifecycle across both workers.
+
+In Library, choose collections and size. Leave Analysis options unchecked for local processing and reuse. Retry failed posts only restricts the selection to failures. Reanalyze unchanged inputs forces fresh inference. Optional paid split marks alternate posts, previews text fields and maximum cost, and requires a fresh confirmation. A split permits one text request per marked post with a $0.01 ceiling per post. No paid network test was run.
+
+Separate verification: all 397 tests passed (acer-performance-tests.txt). Three one-second synthetic jobs took 43 versus 2 simulated seconds. Two distinct local model requests overlapped and returned on-topic summaries. Two synthetic retained MP4s used no downloads. The next pass reused both answers, and forcing analysis produced two fresh calls. Isolated Chrome passed at 1280 and 390 pixels, including paid preview cancellation, confirmed local work and failed-only retry. The running app served the new controls. All 1,277 saved IDs, statuses and update times matched after restart.

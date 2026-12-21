@@ -1,3 +1,4 @@
+import {retainedInput} from './ready-analysis.mjs';
 import {ReferenceHandoff} from './reference-handoff.mjs';
 import {SavedSync} from './saved-sync.mjs';
 import {Wishlist} from './wishlist.mjs';
@@ -87,8 +88,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(req.method==='GET'&&path.startsWith('/api/thumbnails/')){try{return send(200,await readThumbnail(thumbnailRoot,path.slice('/api/thumbnails/'.length)),'image/jpeg');}catch{return send(404,{error:'Thumbnail unavailable'});}}
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
-      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
-        limitations:['Choose up to 25 videos; one video at a time.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
+      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
+        limitations:['Choose up to 25 videos. Downloads are paced separately from local analysis.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
       const expected = Buffer.from(csrf);
@@ -175,11 +176,11 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/projects/recheck/confirm'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.confirm(body));}
       if(path==='/api/posts/run/preview'||path==='/api/posts/run/confirm'){if(!batches||researchProvider!=='deepseek')throw Error('DeepSeek processing is unavailable.');if(rechecks?.status().running||combinations?.status().running)throw Error('Wait for the current research to finish.');return send(200,path.endsWith('/preview')?batches.prepareSingle(body.id):await batches.confirmSingle(body));}
       if(path==='/api/batch/preview'){requireBatchProvider();return send(200,batches.prepareBatch(body));}
-      if(path==='/api/start'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');requireBatchProvider();return send(200,await batches.start(body));}
+      if(path==='/api/start'){if(researchBusy())throw Error('Wait for the active research to finish.');if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');requireBatchProvider();return send(200,await batches.start(body));}
       if(path==='/api/balance'){if(!balanceTracker)throw Error('Balance lookup is unavailable.');return send(200,await balanceTracker.refresh());}
       if(path==='/api/analyze')throw Error('Choose a collection and start a batch from My library.');
       if(path==='/api/pause'||path==='/api/stop'){rechecks?.stop();if(batches)batches.stop();else queue.pause();return send(200,queue.status());}
-      if (path === '/api/retry') {store.retry(body.id);return send(200,{ok:true});}
+      if (path === '/api/retry') {if(queue.active.has(body.id))throw Error('Wait for this post to finish.');store.retry(body.id);return send(200,{ok:true});}
       if (path === '/api/review') {store.review(body.id,body.status);return send(200,{ok:true});}
       if (path === '/api/shutdown' && onShutdown) {send(200,{ok:true});setImmediate(()=>onShutdown());return;}
       if(path==='/api/coachlab/send'){
@@ -223,7 +224,9 @@ export async function start() {
   try {
     const port = Number(process.env.RESEARCH_PORT || 5199);
     if (!Number.isInteger(port) || port<1024 || port>65535) throw new Error('RESEARCH_PORT must be 1024–65535');
-    const concurrency = 1;
+    // Two slots are safe only for local runs with the separate acquisition gate.
+    const parallel=process.env.RESEARCH_PROVIDER==='local'&&process.env.RESEARCH_LOCAL_AI==='1';
+    const concurrency=parallel?2:1;
     const browserSession=await createBrowserFallback();
     // Warm the cached browser status during startup so the first dashboard poll
     // does not wait on the Windows process scan.
@@ -233,21 +236,45 @@ export async function start() {
     const researchProvider=process.env.RESEARCH_PROVIDER||'deepseek';
     if(!['deepseek','local','evidence'].includes(researchProvider))throw Error('Unknown research provider');
     const paidApproval=false;let batches;
-    const analyze = researchProvider==='deepseek' ? evidence=>batches.analyze(evidence) : researchProvider==='local'&&localAIEnabled ? createLocalResearch({baseUrl:process.env.RESEARCH_LOCAL_AI_URL,model:process.env.RESEARCH_LOCAL_MODEL}) : researchProvider==='evidence' ? createEvidenceResearch() : async()=>{throw Error('Local analysis is disabled');};
+    const baseAnalyze = researchProvider==='deepseek' ? evidence=>batches.analyze(evidence) : researchProvider==='local'&&localAIEnabled ? createLocalResearch({baseUrl:process.env.RESEARCH_LOCAL_AI_URL,model:process.env.RESEARCH_LOCAL_MODEL}) : researchProvider==='evidence' ? createEvidenceResearch() : async()=>{throw Error('Local analysis is disabled');};
+    const analyze = researchProvider==='local' && localAIEnabled && process.env.RESEARCH_ACER_ON_DEMAND==='1' ? (await import('./acer-vision.mjs')).onDemand(baseAnalyze) : baseAnalyze;
     const extract = process.env.RESEARCH_ANALYZER_ENTRY ? createAnalyzer({entry:process.env.RESEARCH_ANALYZER_ENTRY}) : undefined;
     const nativeExtractionEnabled = process.platform === 'win32' && process.env.RESEARCH_WINDOWS_EXTRACTION !== '0';
     const nativeExtract = nativeExtractionEnabled ? createWindowsExtraction() : undefined;
     await cleanupStaleAttempts(join(data,'scratch'));
     store = new LibraryStore(join(data,'library.sqlite')); store.recover();
-    queue = new ResearchQueue(store,(job,signal)=>store.isExcluded(store.get(job.id))?Promise.resolve({status:'skipped',result:{...(job.result||{}),summary:job.result?.summary||'Skipped: excluded collection',skipReason:'excluded_collection'}}):processVideo(job,{scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),cobaltUrl:'http://127.0.0.1:9100',signal,analyze,extract,nativeExtract,acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)}),{concurrency,minIntervalMs:20_000});
-    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:process.env.DEEPSEEK_API_KEY,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    const processPost=(job,signal,gate)=>{
+      if(store.isExcluded(store.get(job.id))){
+        return Promise.resolve({status:'skipped',result:{...(job.result||{}),
+          summary:job.result?.summary||'Skipped: excluded collection',skipReason:'excluded_collection'}});
+      }
+      return processVideo(job,{
+        scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),
+        cobaltUrl:'http://127.0.0.1:9100',signal,...gate,extract,nativeExtract,
+        analyze:parallel?input=>batches.localAnalysis(input,analyze,process.env.RESEARCH_LOCAL_MODEL):analyze,
+        acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)
+      });
+    };
+    queue=new ResearchQueue(store,processPost,{
+      concurrency,minIntervalMs:20_000,
+      readyInput:parallel?id=>retainedInput(join(data,'retained-media'),id):null
+    });
+    // Keep the optional key private to this batch controller, never in child process environments.
+    let splitKey,splitFetch;
+    if(parallel&&process.env.RESEARCH_SPLIT_AVAILABLE==='1'){
+      const {parseEnv}=await import('node:util');
+      splitFetch=(await import('../scripts/acer-local.cjs')).default;
+      try{splitKey=parseEnv(await readFile(join(ROOT,'.env'),'utf8')).DEEPSEEK_API_KEY;}
+      catch{console.warn('Optional DeepSeek split is unavailable. Local analysis is ready.');}
+    }
+    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:parallel?splitKey:process.env.DEEPSEEK_API_KEY,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const combinations=new ProjectCombinations({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const balanceTracker=createBalanceTracker({apiKey:process.env.DEEPSEEK_API_KEY,file:join(data,'deepseek-balance.json')});
     let close;
     server = createApp({store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:braveKey(),braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
     await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
-    console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, concurrency ${concurrency}. Research provider: ${researchProvider}; starts only from dashboard; spending tracked without a cap.\nStop with Ctrl+C. Media extraction is not complete research.`);
+    console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, concurrency ${concurrency}. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
     let closing=false;
     close=async()=>{if(closing)return;closing=true;server.close();await server.maintenanceClose();server.closeIdleConnections();await queue.stop();await rechecks.close();await combinations.close();batches.end();await batches.pendingWrite;store.close();await release();};
     process.once('SIGINT',()=>close().then(()=>process.exit(0))); process.once('SIGTERM',()=>close().then(()=>process.exit(0)));

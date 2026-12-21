@@ -7,27 +7,89 @@ import {budgetedFetch,writeBudget} from './deepseek-budget.mjs';
 import {INPUT_LIMITS} from '../public/input-limits.mjs';
 import {createDeepSeekResearch,estimateResearchRequest,AUTO_APPLY_MAX_PER_POST} from './deepseek.mjs';
 import {APPLY_MAX_USD} from './apply-plan-core.mjs';
+import {callLimit,planFor,validatePlan,splitAnalyzer} from './split-analysis.mjs';
+import {analysisFingerprint,reusableResult} from './ready-analysis.mjs';
 export class BatchController{
+ // Use the same frozen selection for the preview and the confirmed run.
+ selection(options){
+   const {failedOnly=false,collection='All',size=10,id}=options;
+   let list=this.store.list();
+   if(failedOnly)list=list.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0}));
+   return nextBatch(list,{size,collection,id,excluded:this.store.excludedCollections()});
+ }
+ async localAnalysis(input,analyze,model){
+   const batch=this.current;
+   const paid=batch.paid.some(v=>v.id===input.job.id);
+   const key=await analysisFingerprint(input,paid?'deepseek-flash-text-v1':model);
+   input.signal?.throwIfAborted();
+   const answer=!batch.force&&reusableResult(input.job.result,key);
+   if(answer)return answer;
+   const result=await (paid?batch.external(input):analyze(input));
+   return {...result,analysisKey:key};
+ }
+
  // Local analysis uses the same queue without authorizing any paid requests.
  constructor({store,queue,dataRoot,apiKey,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
- async start({size=10,collection='All',id}={}){
+ async start(options={}){
+  const {size=10,collection='All',id}=options;
   if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');
   if(![3,5,10,25].includes(size)&&!(size===1&&typeof id==='string'))throw Error('Choose 3, 5, 10 or 25 videos.');
   if(!this.local&&!this.apiKey?.trim())throw Error('Configure the server-side DeepSeek key first.');
-  const videos=nextBatch(this.store.list(),{size,collection,id,excluded:this.store.excludedCollections()}).map(v=>({id:v.id,url:v.url,title:v.title,collections:v.collections}));
-  if(!videos.length)throw Error('No waiting videos are available in this collection.');
+  const selected=this.selection(options);
+  const plan=planFor(selected,options);
+  const guarded=options.split||options.failedOnly||options.force||options.token;
+  if(guarded){
+    if(!this.local)throw Error('Local options are unavailable.');
+    validatePlan(this.preview,plan,options);
+    this.preview=null;
+  }
+  const videos=selected.map(({id,url,title,collections})=>({id,url,title,collections}));
+  if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':'No waiting videos are available in this collection.');
   this.starting=true;this.cancelStart=false;
-  try{await this.pendingWrite;await mkdir(this.dataRoot,{recursive:true});const file=join(this.dataRoot,`batch-${randomUUID()}.json`);const budget={active:true,local:this.local,mode:'tracking',maxCalls:this.local?0:videos.length*(2+AUTO_APPLY_MAX_PER_POST),videos,requests:[]};await writeFile(file,JSON.stringify(budget,null,2),{flag:'wx'});this.current={file,budget,collection};if(this.cancelStart){this.end();await this.pendingWrite;return this.queue.status();}return this.queue.start(size,new Set(videos.map(v=>v.id)));}finally{this.starting=false;}
+  try{
+    await this.pendingWrite;
+    await mkdir(this.dataRoot,{recursive:true});
+    const file=join(this.dataRoot,'batch-'+randomUUID()+'.json');
+    const limit=plan.paid.length*callLimit;
+    const budget={active:true,local:this.local,mode:limit?'bounded':'tracking',
+      maxCalls:this.local?plan.paid.length:videos.length*(2+AUTO_APPLY_MAX_PER_POST),
+      limitUSD:limit,perCallLimitUSD:callLimit,videos,requests:[]};
+    await writeFile(file,JSON.stringify(budget,null,2),{flag:'wx'});
+    this.current={file,budget,collection,paid:plan.paid,force:options.force===true};
+    if(this.cancelStart){this.end();await this.pendingWrite;return this.queue.status();}
+    if(guarded&&planFor(this.selection(options),options).fingerprint!==plan.fingerprint)
+      throw Error('The library changed. Preview again.');
+    if(limit)this.current.external=splitAnalyzer(this.current,this);
+    // Only failed rows in the approved selection can be requeued.
+    if(options.failedOnly)this.store.transaction(()=>{
+      for(const {id} of videos){
+        if(this.store.get(id)?.status!=='failed')throw Error('The failed list changed.');
+        this.store.retry(id);
+      }
+    });
+    return this.queue.start(size,new Set(videos.map(v=>v.id)));
+  }catch(error){this.end();throw error;}
+  finally{this.starting=false;}
  }
  singleSnapshot(id){const video=this.store.get(id);if(!video||!['pending','retry_wait'].includes(video.status)||(video.available_at||0)>Date.now())throw Error('Choose a waiting post that is ready to run.');if(isTestFixture(video)||this.store.isExcluded(video))throw Error('This post is excluded from processing.');const projects=this.store.activeProjects();return {video,projects,fingerprint:createHash('sha256').update(JSON.stringify({id:video.id,url:video.url,title:video.title,status:video.status,collections:video.collections,projects})).digest('hex')};}
  prepareSingle(id){if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish before running one post.');const snapshot=this.singleSnapshot(id),projectContext=Object.fromEntries(snapshot.projects.map(p=>[p.name,p.description]));const baseEstimate=estimateResearchRequest({job:snapshot.video,transcript:'x'.repeat(INPUT_LIMITS.transcriptCharacters),ocr:Array.from({length:INPUT_LIMITS.ocrSnippets},()=>({text:'x'.repeat(INPUT_LIMITS.ocrSnippetCharacters)})),projectContext});const estimatedUSD=baseEstimate+AUTO_APPLY_MAX_PER_POST*APPLY_MAX_USD;this.singlePreview={id,token:randomUUID(),at:Date.now(),fingerprint:snapshot.fingerprint};return {id,token:this.singlePreview.token,title:snapshot.video.title,estimatedUSD,note:'Estimate assumes a full transcript and on-screen text. Actual cost depends on the extracted text; skipped content costs nothing.'};}
- prepareBatch({size=10,collection='All'}={}){if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');if(![3,5,10,25].includes(size))throw Error('Choose 3, 5, 10 or 25 videos.');const videos=nextBatch(this.store.list(),{size,collection,excluded:this.store.excludedCollections()});if(!videos.length)throw Error('No waiting videos are available in this collection.');
+ prepareBatch(options={}){const {size=10,collection='All'}=options;if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');if(![3,5,10,25].includes(size))throw Error('Choose 3, 5, 10 or 25 videos.');const videos=this.selection(options);if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':'No waiting videos are available in this collection.');
   // The local model has no token charge and never generates paid apply plans.
-  if(this.local)return {count:videos.length,estimatedUSD:0,note:'Uses the local model on this computer. No paid API calls.'};
+  if(this.local){
+    if(options.split&&!this.apiKey?.trim())throw Error('DeepSeek split is unavailable. Select local analysis.');
+    const plan=planFor(videos,options);
+    if(options.split&&!plan.paid.length)throw Error('Choose at least two posts for split analysis.');
+    // Keep only the current approval, without retaining old analysis records.
+    this.preview={token:plan.token,fingerprint:plan.fingerprint,expires:plan.expires};
+    const titles=plan.paid.map(v=>v.title||v.id);
+    return {count:videos.length,token:plan.token,estimatedUSD:plan.paid.length*callLimit,paidTitles:titles,
+      note:titles.length?'DeepSeek receives the source URL, caption, transcript, on-screen text and research override for the listed posts. No media or project history. One call per listed post, up to $0.01 each.':'Uses the local model on this computer. No paid API calls.'};
+  }
+  if(options.failedOnly||options.split||options.force)throw Error('These controls require local mode.');
   const projects=this.store.activeProjects(),projectContext=Object.fromEntries(projects.map(p=>[p.name,p.description]));const perVideo=estimateResearchRequest({job:videos[0],transcript:'x'.repeat(INPUT_LIMITS.transcriptCharacters),ocr:Array.from({length:INPUT_LIMITS.ocrSnippets},()=>({text:'x'.repeat(INPUT_LIMITS.ocrSnippetCharacters)})),projectContext});const estimatedUSD=perVideo*videos.length+videos.length*AUTO_APPLY_MAX_PER_POST*APPLY_MAX_USD;return {count:videos.length,estimatedUSD,note:'Upper estimate includes '+AUTO_APPLY_MAX_PER_POST+' automatic apply plans per post, capped at $0.01 each. Actual cost depends on extracted text and matches.'};}
  async confirmSingle({token,confirmed}){const preview=this.singlePreview;if(confirmed!==true||!preview||preview.token!==token||Date.now()-preview.at>600000)throw Error('Review the estimated cost and confirm this post first.');if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish before running one post.');if(this.singleSnapshot(preview.id).fingerprint!==preview.fingerprint)throw Error('The post or projects changed. Review the estimated cost again.');this.singlePreview=null;return this.start({size:1,id:preview.id});}
  end(){const batch=this.current;if(!batch||!batch.budget.active)return;batch.budget.active=false;this.pendingWrite=this.pendingWrite.then(async()=>{const b=JSON.parse(await readFile(batch.file,'utf8'));b.active=false;await writeBudget(batch.file,b);});this.pendingWrite.catch(()=>{});}
- stop(){this.cancelStart=true;this.queue.pause('Stopped by owner; current video finishes.');return this.queue.status();}
+ stop(){this.cancelStart=true;if(this.current)this.current.stopped=true;this.queue.pause('Stopped by owner; active posts finish.');return this.queue.status();}
  async status(){await this.pendingWrite;let file=this.current?.file;if(!file){try{const files=await readdir(this.dataRoot);const choices=await Promise.all(files.filter(n=>/^batch-[a-f0-9-]+\.json$/.test(n)).map(async name=>({file:join(this.dataRoot,name),at:(await stat(join(this.dataRoot,name))).mtimeMs})));file=choices.sort((a,b)=>b.at-a.at)[0]?.file;}catch{}}if(!file)return {active:false,costUSD:0,unknownUsage:false,posts:[],done:0,total:0};const b=JSON.parse(await readFile(file,'utf8'));const posts=b.videos.map(p=>{const video=this.store.get(p.id),request=b.requests.find(r=>r.id===p.id);let label=video?.status==='running'?'Working on it':video?.status==='failed'?'Failed':['pending','retry_wait'].includes(video?.status)?'Up next':hasDeepSeekResult(video)||['completed','skipped'].includes(video?.status)?'Done':video?.status==='needs_analysis'?(b.local&&video.result?.summary?'Local summary':'Failed'):'Up next';return {id:p.id,title:video?.result?.title||p.title,collections:video?.collections||p.collections||[],label,reason:label==='Failed'&&video?failedReason(video):null};});return {active:Boolean(this.current?.budget.active),costUSD:b.requests.reduce((n,r)=>n+(r.usage?.estimatedUSD||0)+(r.applyUSD||0),0),unknownUsage:b.requests.some(r=>!r.usage),collection:this.current?.collection||'Selected collection',posts,done:posts.filter(p=>['Done','Failed','Local summary'].includes(p.label)).length,total:posts.length};}
  async analyze(evidence){if(this.local)throw Error('Paid analysis is unavailable in local mode.');if(this.store.isExcluded(this.store.get(evidence.job.id)))return {summary:'Skipped: excluded collection',skipReason:'excluded_collection',recommendations:[]};const batch=this.current;if(!batch?.budget.active||!batch.budget.videos.some(v=>v.id===evidence.job.id))throw Error('This video is outside the active batch.');const analyze=createDeepSeekResearch({apiKey:this.apiKey,approved:true,retryOnInvalid:true,getProjects:()=>this.store.activeProjects(),getDestinationExamples:()=>this.store.destinationExamples(8),autoApplyPlans:true,hasApplyPlan:(projectId,videoId)=>Boolean(this.store.getApplyPlan(projectId,videoId)),fetcher:budgetedFetch(batch.file,this.fetcher),onUsage:async record=>{await this.onUsage(record);const b=JSON.parse(await readFile(batch.file,'utf8'));const request=b.requests.find(r=>r.id===record.videoId);if(record.kind==='project-apply'&&request)request.applyUSD=(request.applyUSD||0)+(record.usage?.estimatedUSD||0);else if(record.usage&&request)request.usage=record.usage;await writeBudget(batch.file,b);}});try{return await analyze(evidence);}catch(error){this.queue.pause('DeepSeek failed; batch stopped without a paid retry.');throw error;}}
 }

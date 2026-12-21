@@ -356,6 +356,8 @@ export async function processVideo(job, {
   nativeExtract,
   acquireFallback,
   readMetadata,
+  ready=false,
+  acquired=()=>{},
 } = {}) {
   interruption(signal);
   const root = await safeWorkspacePath(scratchRoot, { create: true });
@@ -399,6 +401,8 @@ export async function processVideo(job, {
       await copyFile(fixture, input, constants.COPYFILE_EXCL);
       bytes = info.size;
     } else if (!bytes) {
+      // Never silently turn a fast local job into an unpaced external request.
+      if(ready)fail('ACQUISITION_REQUIRED','The saved file changed. Retry through the download queue.');
       let downloaded;
       try { downloaded = await download(job, input, { cobaltUrl, fetcher,publicFetcher }, attemptSignal); }
       catch(error) {
@@ -437,6 +441,7 @@ export async function processVideo(job, {
         }
       }
     }
+    acquired();
     // MediaRecorder's streaming WebM often has no duration header. Remux it
     // locally (without re-encoding) before the ordinary bounded media probe.
     if(result.extraction.mode.startsWith('browser_recording')){
@@ -531,7 +536,7 @@ export async function processVideo(job, {
       analyzed = await abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath) }), attemptSignal);
     } catch (error) {
       interruption(attemptSignal);
-      result.extraction.warnings.push('Research provider is unavailable or failed. Extracted media was removed; analysis remains incomplete.');
+      result.extraction.warnings.push('Research provider is unavailable or failed. Analysis remains incomplete. Retry when the provider is available.');
       result.analysisFailure='Analysis failed. Your transcript and on-screen text were saved. Check the provider settings before trying again.';
       return { status: 'failed', result };
     }
@@ -549,6 +554,8 @@ export async function processVideo(job, {
       if (Array.isArray(analyzed[field])) result[field] = analyzed[field].slice(0, 100);
     }
     for(const field of ['validationWarnings','savedAnswerDetails','inputWarnings'])if(analyzed[field])result[field]=analyzed[field];
+    if(analyzed.analysisKey)result.analysisKey=analyzed.analysisKey;
+    if(analyzed.reused)result.reused=true;
     if(normalizeRecipe(analyzed.recipe))result.recipe=normalizeRecipe(analyzed.recipe);
     if(normalizeAnswers(analyzed.answers))result.answers=normalizeAnswers(analyzed.answers);
     result.verification = analyzed.verification === 'PARTIALLY VERIFIED' ? 'PARTIALLY VERIFIED' : 'NOT VERIFIED';
@@ -586,7 +593,11 @@ export async function processVideo(job, {
     if (!currentOwner || currentOwner.token !== owner.token || currentOwner.pid !== process.pid) {
       fail('UNSAFE_CLEANUP', 'The scratch ownership marker is missing or changed; the directory was preserved.');
     }
-    if (!referenceJob && !keepMedia) {
+    if (ready) {
+      // Retained inputs belong to the saved library. Remove only this attempt's scratch copy.
+      await rm(attempt,{recursive:true,force:true});
+      result.extraction.mediaKept=result.extraction.mode==='retained';
+    } else if (!referenceJob && !keepMedia) {
       // Successful analysis: delete the downloaded video, audio and frames, but keep the
       // thumbnail and all research text. Count the bytes so the dashboard can show the saving.
       const freed = await directoryBytes(attempt) + await directoryBytes(retainedDir);
@@ -594,7 +605,7 @@ export async function processVideo(job, {
       await rm(retainedDir, { recursive: true, force: true }).catch(() => {});
       result.extraction.mediaFreedBytes = freed;
     } else {
-      // Failed analysis: keep the video for Retry. Replace any older copy for this post.
+      // Failed acquisition keeps a local copy for a later retry.
       await rm(retainedDir, { recursive: true, force: true }).catch(() => {});
       await mkdir(path.dirname(retainedDir), { recursive: true });
       await rename(attempt, retainedDir);

@@ -207,3 +207,14 @@ test('startup cleanup removes only marked attempts with confirmed dead owners', 
   assert.deepEqual((await readdir(state.scratchRoot)).sort(), dirs.filter((name) => name !== 'video-attempt-orphan').sort());
   assert.deepEqual(await cleanupStaleAttempts(state.scratchRoot), { removed: 0 });
 });
+
+// The fast path must never fall back to a download, even when the file disappears.
+test('a vanished retained input cannot bypass the download interval',async t=>{
+  const state=await setup(t);
+  let calls=0;
+  await assert.rejects(processVideo(job,{
+    scratchRoot:state.scratchRoot,ready:true,fetcher:async()=>{calls++;}
+  }),{code:'ACQUISITION_REQUIRED'});
+  assert.equal(calls,0);
+  await state.clean();
+});
