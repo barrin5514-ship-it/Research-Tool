@@ -701,7 +701,8 @@ html[data-theme="dark"] .price-banner[hidden], html[data-theme="dark"] [hidden] 
   .app { grid-template-columns: minmax(0, 1fr); }
   .app > .sidebar {
     position: fixed; left: 0; top: 0; width: 276px; height: 100vh; padding: 20px 14px 16px;
-    transform: translateX(-105%); transition: transform .26s cubic-bezier(.2, .7, .2, 1);
+    /* Keep hidden links out of the keyboard tab order until the menu opens. */
+    visibility: hidden; transform: translateX(-105%); transition: transform .26s cubic-bezier(.2, .7, .2, 1);
     box-shadow: 30px 0 80px rgba(0, 0, 0, .6); align-items: stretch;
   }
   .brand-text, .nav-label, .side-nav a span, .side-settings span, .side-status { display: block; }
@@ -709,7 +710,7 @@ html[data-theme="dark"] .price-banner[hidden], html[data-theme="dark"] [hidden] 
   .side-brand { padding: 4px 8px 16px; }
   .side-nav { align-items: stretch; }
   .side-status { display: grid; }
-  body.nav-open .app > .sidebar { transform: none; }
+  body.nav-open .app > .sidebar { visibility: visible; transform: none; }
   .menu-btn { display: grid; }
   .nav-scrim { position: fixed; inset: 0; z-index: 55; background: rgba(2, 3, 8, .66); backdrop-filter: blur(3px); }
   .nav-scrim[hidden] { display: none; }

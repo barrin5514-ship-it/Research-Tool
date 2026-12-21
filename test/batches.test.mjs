@@ -12,3 +12,53 @@ test('delay is measured after finishing and ETA/progress are populated',async()=
 test('failed request stops without a paid retry and reports unknown usage',async t=>{const x=await setup(t);let calls=0;x.controller.fetcher=async()=>{calls++;throw Error('Stand-in failure');};await x.controller.start({size:3});await until(()=>!x.queue.running&&!x.queue.active.size,x.queue);assert.equal(calls,1);assert.equal((await x.controller.status()).unknownUsage,true);assert.match(x.queue.status().stopReason,/failed/);});
 import {createApp} from '../src/server.mjs';
 test('dashboard start needs local CSRF but no paid approval, and stop finishes active work',async t=>{let finish;const x=await setup(t,{processor:()=>new Promise(r=>{finish=r;})});const server=createApp({store:x.store,queue:x.queue,batches:x.controller});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;try{const state=await(await fetch(base+'/api/state')).json();assert.equal(state.paidApproval,false);const post=(path,body,token=state.csrf)=>fetch(base+path,{method:'POST',headers:{origin:base,'content-type':'application/json','x-research-token':token},body:JSON.stringify(body)});assert.equal((await post('/api/start',{size:5,collection:'Personafy'},'bad')).status,403);assert.equal(x.queue.active.size,0);assert.equal((await post('/api/start',{size:5,collection:'Personafy'})).status,200);await until(()=>!!finish);assert.equal(x.queue.ids.size,4);await post('/api/stop',{});assert.equal(x.queue.active.size,1);finish({status:'needs_analysis',result:{summary:'Synthetic'}});await until(()=>!x.queue.active.size);assert.equal(x.calls(),0);}finally{if(finish)finish({status:'needs_analysis',result:{}});await new Promise(r=>server.close(r));}});
+
+// Local batches must work with no paid credentials and stay within the chosen collection.
+test('local batch previews and processes only selected posts without DeepSeek',async t=>{
+ const {controller,queue,store,calls}=await setup(t,{processor:async()=>({
+  status:'needs_analysis',result:{summary:'Local summary saved'}
+ })});
+ controller.local=true;
+ controller.apiKey=undefined;
+ const selection={size:3,collection:['Personafy']};
+ const preview=controller.prepareBatch(selection);
+ assert.equal(preview.count,3);
+ assert.equal(preview.estimatedUSD,0);
+ assert.throws(()=>controller.prepareBatch({size:3,collection:['Empty']}),/No waiting/);
+ await controller.start(selection);
+ await until(()=>!queue.running&&!queue.active.size,queue);
+ const status=await controller.status();
+ assert.equal(status.done,3);
+ assert.equal(status.total,3);
+ assert.ok(status.posts.every(post=>post.collections.includes('Personafy')&&post.label==='Local summary'));
+ assert.equal(store.list().filter(v=>v.status==='pending').length,27);
+ await assert.rejects(controller.analyze({}),/unavailable in local mode/);
+ assert.equal(calls(),0);
+});
+
+// Exercise the same two HTTP requests made by Start batch, with an in-memory library.
+test('Acer local preview and start routes accept a local queue only',async t=>{
+ const {createApp}=await import('../src/server.mjs');
+ const {store,queue,controller,calls}=await setup(t,{processor:async()=>({status:'completed',result:{summary:'Example'}})});
+ const server=createApp({store,queue,batches:controller,researchProvider:'local',localAIEnabled:true});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ try{
+  const {csrf}=await (await fetch(origin+'/api/state')).json();
+  const send=path=>fetch(origin+path,{method:'POST',headers:{origin,'x-research-token':csrf,'content-type':'application/json'},body:JSON.stringify({size:3,collection:['Personafy']})});
+  assert.equal((await send('/api/start')).status,400);
+  controller.local=true;
+  controller.apiKey=undefined;
+  const preview=await send('/api/batch/preview');
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).estimatedUSD,0);
+  assert.equal(queue.running,false);
+  assert.equal((await send('/api/start')).status,200);
+  await until(()=>!queue.running&&!queue.active.size,queue);
+  assert.equal((await controller.status()).done,3);
+  assert.equal(calls(),0);
+ }finally{
+  await server.maintenanceClose();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});

@@ -46,6 +46,12 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
   const enrichment={running:false,done:0,total:0,message:'',stopped:null};
   const savedAnalysis=new SavedAnalysis({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   const applyPlans=new ProjectApplyPlans({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
+  // Only allow local batches when both the server and queue use local analysis.
+  function requireBatchProvider() {
+    if (batches && (researchProvider === 'deepseek' && !batches.local ||
+        researchProvider === 'local' && localAIEnabled && batches.local)) return;
+    throw Error('Batch analysis is unavailable. Check the research provider settings.');
+  }
   const researchBusy=()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running||applyPlans.status().running;
   // The hand-off downloads the real photo and video files into the Personafy folder.
   // handoffOptions lets tests point the hand-off at a temporary folder with stand-in
@@ -168,8 +174,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/projects/recheck/preview'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.prepare(body.id));}
       if(path==='/api/projects/recheck/confirm'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.confirm(body));}
       if(path==='/api/posts/run/preview'||path==='/api/posts/run/confirm'){if(!batches||researchProvider!=='deepseek')throw Error('DeepSeek processing is unavailable.');if(rechecks?.status().running||combinations?.status().running)throw Error('Wait for the current research to finish.');return send(200,path.endsWith('/preview')?batches.prepareSingle(body.id):await batches.confirmSingle(body));}
-      if(path==='/api/batch/preview'){if(!batches||researchProvider!=='deepseek')throw Error('DeepSeek batches are unavailable.');return send(200,batches.prepareBatch(body));}
-      if(path==='/api/start'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');if(!batches||researchProvider!=='deepseek')throw Error('DeepSeek batches are unavailable.');return send(200,await batches.start(body));}
+      if(path==='/api/batch/preview'){requireBatchProvider();return send(200,batches.prepareBatch(body));}
+      if(path==='/api/start'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');requireBatchProvider();return send(200,await batches.start(body));}
       if(path==='/api/balance'){if(!balanceTracker)throw Error('Balance lookup is unavailable.');return send(200,await balanceTracker.refresh());}
       if(path==='/api/analyze')throw Error('Choose a collection and start a batch from My library.');
       if(path==='/api/pause'||path==='/api/stop'){rechecks?.stop();if(batches)batches.stop();else queue.pause();return send(200,queue.status());}
@@ -234,7 +240,7 @@ export async function start() {
     await cleanupStaleAttempts(join(data,'scratch'));
     store = new LibraryStore(join(data,'library.sqlite')); store.recover();
     queue = new ResearchQueue(store,(job,signal)=>store.isExcluded(store.get(job.id))?Promise.resolve({status:'skipped',result:{...(job.result||{}),summary:job.result?.summary||'Skipped: excluded collection',skipReason:'excluded_collection'}}):processVideo(job,{scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),cobaltUrl:'http://127.0.0.1:9100',signal,analyze,extract,nativeExtract,acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)}),{concurrency,minIntervalMs:20_000});
-    batches=new BatchController({store,queue,dataRoot:join(data,'batches'),apiKey:process.env.DEEPSEEK_API_KEY,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:process.env.DEEPSEEK_API_KEY,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const combinations=new ProjectCombinations({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const balanceTracker=createBalanceTracker({apiKey:process.env.DEEPSEEK_API_KEY,file:join(data,'deepseek-balance.json')});

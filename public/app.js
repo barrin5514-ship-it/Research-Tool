@@ -24,9 +24,9 @@ const $=id=>document.getElementById(id);
 const el=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const unavailableMessage='The local server is unavailable. Restart it to resume your library.';
 function message(text){$('message').textContent=text;}
-async function action(path,body={}){
-  if(busy)throw Error('Another change is saving. Try adding the link again in a moment.');busy=true;
-  try{const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);await refresh();return result;}
+async function action(path,body={},reload=true){
+  if(busy)throw Error('Another change is saving. Try again in a moment.');busy=true;
+  try{const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);if(reload)await refresh();return result;}
   catch(e){message(e.message);throw e;}finally{busy=false;}
 }
 const coachlabSelected=new Set();
@@ -65,8 +65,19 @@ function syncNav(section){for(const link of document.querySelectorAll('[data-nav
 $('nav-toggle').onclick=()=>{const open=!document.body.classList.contains('nav-open');document.body.classList.toggle('nav-open',open);$('nav-toggle').setAttribute('aria-expanded',String(open));$('nav-scrim').hidden=!open;};
 $('nav-scrim').onclick=()=>{document.body.classList.remove('nav-open');$('nav-toggle').setAttribute('aria-expanded','false');$('nav-scrim').hidden=true;};
 for(const link of document.querySelectorAll('.app > .sidebar a'))link.addEventListener('click',()=>{document.body.classList.remove('nav-open');$('nav-scrim').hidden=true;$('nav-toggle').setAttribute('aria-expanded','false');});
-function showView(){const hash=decodeURIComponent(location.hash.slice(1));const section=!hash||hash==='home'?'home':hash==='idea-map'||hash==='knowledge-web'?'idea-map':['my-library','research-results','project-ideas','ideas','recipes','wishlist','settings'].includes(hash)?hash:hash.startsWith('project-')?'project-ideas':hash.startsWith('recipe-')?'recipes':hash.startsWith('result-')?'research-results':hash==='library-post-detail'?'my-library':'home';for(const node of document.querySelectorAll('.workspace-section'))node.hidden=node.id!==section;syncNav(section);if(hash&&document.getElementById(hash))document.getElementById(hash).scrollIntoView({block:'start'});}
+function showView(){// A broken shared link should still let the owner navigate home.
+  let hash='';
+  try { hash=decodeURIComponent(location.hash.slice(1)); } catch { hash='home'; }
+  const section=!hash||hash==='home'?'home':hash==='idea-map'||hash==='knowledge-web'?'idea-map':['my-library','research-results','project-ideas','ideas','recipes','wishlist','settings'].includes(hash)?hash:hash.startsWith('project-')?'project-ideas':hash.startsWith('recipe-')?'recipes':hash.startsWith('result-')?'research-results':hash==='library-post-detail'?'my-library':'home';for(const node of document.querySelectorAll('.workspace-section'))node.hidden=node.id!==section;syncNav(section);if(hash&&document.getElementById(hash))document.getElementById(hash).scrollIntoView({block:'start'});}
 window.addEventListener('hashchange',showView);
+// Let keyboard users dismiss the mobile drawer and return to its button.
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&document.body.classList.contains('nav-open')){
+    $('nav-scrim').click();
+    $('nav-toggle').focus();
+  }
+});
+window.matchMedia('(max-width: 940px)').addEventListener('change',()=>$('nav-scrim').click());
 function compactResult(video){const tile=el('article',undefined,'compact-result');tile.id='result-'+encodeURIComponent(video.id);const box=document.createElement('input');box.type='checkbox';box.dataset.researchId=video.id;box.setAttribute('aria-label','Select result: '+(video.result?.title||video.title));box.checked=researchSelected.has(video.id);box.onchange=()=>{box.checked?researchSelected.add(video.id):researchSelected.delete(video.id);syncResearchSelectAll();};const openLink=el('a','Open on Instagram','research-open');openLink.href=video.url;openLink.target='_blank';openLink.rel='noopener noreferrer';const head=el('div',undefined,'research-pick-row');head.append(box,openLink);const open=el('button',undefined,'card-open');open.append(thumbnailNode(document,video.thumbnailUrl),el('h3',video.result?.title||video.title),el('span','New ideas','project-tag'),el('span',videoStatus(video),'pill'),el('p',shortSummary(video)));open.onclick=()=>openFullResult(video);tile.append(head,open);return tile;}
 const DESTINATION_LABELS={
   personafy_reference:{key:'personafyReference',list:'personafy-reference-list',send:'send-personafy-references',selected:personafyReferenceSelected,action:'not_reference',sendLabel:'Personafy references'},
@@ -157,7 +168,20 @@ $('close-post-detail').onclick=()=>{selectedPostId=null;singleRunPreview=null;re
 $('run-post-now').onclick=()=>{const finished=Boolean(state.videos.find(v=>v.id===selectedPostId)?.result?.summary?.trim());return action(finished?'/api/posts/analyze/preview':'/api/posts/run/preview',{id:selectedPostId}).then(preview=>{singleRunPreview={...preview,id:selectedPostId,saved:finished,note:preview.note||(finished?'Uses saved text and current projects. No download.':'')};renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
 $('cancel-post-run').onclick=()=>{singleRunPreview=null;renderPostDetail();};
 $('confirm-post-run').onclick=()=>{if(!singleRunPreview)return;const saved=singleRunPreview.saved;action(singleRunPreview.saved?'/api/posts/analyze/confirm':'/api/posts/run/confirm',{token:singleRunPreview.token,confirmed:true}).then(()=>{singleRunPreview=null;$('post-run-status').textContent=saved?'Analysis saved. Open the result to read the latest notes.':'Run requested for this post only. Its status updates here.';renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
-async function refresh(){const response=await fetch('/api/state');if(!response.ok)throw Error('Dashboard connection failed');state=await response.json();renderDashboard(state);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));render();if($('message').textContent===unavailableMessage)message('');}
+// Ignore older responses and keep the current controls intact when nothing changed.
+let refreshId=0,lastSnapshot='',batchPending=false,polling=false;
+async function refresh(force=true){
+  const request=++refreshId;
+  const response=await fetch('/api/state');
+  if(!response.ok)throw Error('Dashboard connection failed');
+  const snapshot=await response.text();
+  if(request!==refreshId)return;
+  if($('message').textContent===unavailableMessage)message('');
+  if(!force&&snapshot===lastSnapshot&&!state.videos.some(v=>v.status==='retry_wait'))return;
+  state=JSON.parse(snapshot);
+  render();
+  lastSnapshot=snapshot;
+}
 function render(){
   renderReferenceHandoff(state.referenceHandoff);renderSavedSync(state.savedSync);renderWishlist(state.wishlist,{braveConfigured:state.braveConfigured!==false});renderPriceBanner(state.wishlist);renderVisual(state);
   renderPostDetail();
@@ -188,7 +212,18 @@ function render(){
   const matches=(x,name)=>name==='All'||(name==='Unassigned'?x.collections.length===0:x.collections.includes(name));
   $('collections').replaceChildren(...names.map(name=>{const button=el('button',undefined,name===filter?'selected':'');button.append(el('span',name),el('span',String(toDoVideos.filter(x=>matches(x,name)).length)));button.onclick=()=>{filter=name;render();};return button;}));
   const q=state.queue;
-  const collectionPicker=$('batch-collection'),chosen=[...collectionPicker.selectedOptions].map(o=>o.value);const batchNames=names.filter(name=>!excluded.some(item=>collectionKey(item)===collectionKey(name)));collectionPicker.replaceChildren(...batchNames.map(name=>{const option=el('option',name);option.value=name;option.selected=chosen.includes(name);return option;}));if(!collectionPicker.selectedOptions.length)collectionPicker.options[0].selected=true;collectionPicker.dataset.previous=JSON.stringify([...collectionPicker.selectedOptions].map(o=>o.value));
+  // Polling should preserve the scroll position and native multi-select focus.
+  const collectionPicker=$('batch-collection');
+  const batchNames=names.filter(name=>name==='All'||!excluded.some(item=>collectionKey(item)===collectionKey(name)));
+  const chosen=[...collectionPicker.selectedOptions].map(o=>o.value);
+  if(JSON.stringify([...collectionPicker.options].map(o=>o.value))!==JSON.stringify(batchNames)){
+    const scroll=collectionPicker.scrollTop;
+    collectionPicker.replaceChildren(...batchNames.map(name=>new Option(name,name,false,chosen.includes(name))));
+    collectionPicker.scrollTop=scroll;
+  }
+  if(!collectionPicker.selectedOptions.length&&collectionPicker.options.length)collectionPicker.options[0].selected=true;
+  collectionPicker.dataset.previous=JSON.stringify([...collectionPicker.selectedOptions].map(o=>o.value));
+  if(state.researchProvider==='local')$('batch-help').textContent='Review the number of posts before starting local analysis. No paid API calls.';
   const preview=nextBatch(state.videos,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
   const previewScroll=$('batch-preview').scrollTop;
   $('batch-preview').replaceChildren(...preview.map(video=>{const row=el('li');row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
@@ -209,9 +244,9 @@ function render(){
   $('spending-count').textContent=totals.summary+' videos with saved summaries';$('spending-extra').textContent=(state.spending?.calls||0)+' recorded calls. '+money.extra;
   $('deepseek-balance').textContent=money.balance;$('balance-updated').textContent=money.updated;$('balance-extra').textContent=money.balanceExtra;
 
-  for(const id of ['batch-size','batch-collection'])$(id).disabled=q.running||q.active>0;
+  for(const id of ['batch-size','batch-collection'])$(id).disabled=batchPending||q.running||q.active>0;
   $('queue-state').textContent=q.stopReason||'One post at a time. Finished summaries appear below automatically.';
-  $('start').disabled=q.running||q.active>0||state.rechecks?.running||state.combining?.running||state.applying?.running;
+  $('start').disabled=batchPending||q.running||q.active>0||state.rechecks?.running||state.combining?.running||state.applying?.running;
   $('combine-status').textContent=state.combining?.running?'Combining saved ideas for '+state.combining.project+'…':state.combining?.error||'';
   $('recheck-status').textContent=state.rechecks?.running?`Re-checking ${state.rechecks.project}: ${state.rechecks.done} of ${state.rechecks.total} done · estimated spend USD ${state.rechecks.costUSD.toFixed(6)}`:state.rechecks?.error||'';
   const selected=toDoVideos.filter(x=>matches(x,filter)).sort((a,b)=>Boolean(b.result)-Boolean(a.result));
@@ -278,7 +313,33 @@ $('add-links').onclick=async()=>{const button=$('add-links');if(button.disabled)
 $('research-filter').onchange=()=>{resultFilter=$('research-filter').value;render();};
 $('batch-size').onchange=()=>render();
 $('batch-collection').onchange=()=>{const picker=$('batch-collection');const values=[...picker.selectedOptions].map(o=>o.value),previous=JSON.parse(picker.dataset.previous||'[]');if(values.includes('All')&&!previous.includes('All'))for(const option of picker.options)option.selected=option.value==='All';else if(values.length>1)for(const option of picker.options)if(option.value==='All')option.selected=false;render();};
-$('start').onclick=async()=>{const body={size:Number($('batch-size').value),collection:[...$('batch-collection').selectedOptions].map(o=>o.value)};try{const preview=await action('/api/batch/preview',body);const ok=window.confirm('Start '+preview.count+' videos? Estimated cost up to $'+preview.estimatedUSD.toFixed(4)+'. '+preview.note);if(!ok){message('Batch cancelled. No paid call made.');return;}await action('/api/start',body);message('Batch started. Stop finishes the current video before stopping.');}catch(error){message(error.message);}};
+// Keep progress, cancellation and errors beside Start, even on long library pages.
+$('start').onclick=async()=>{
+  if(batchPending||!state)return;
+  const feedback=$('batch-feedback');
+  const body={size:Number($('batch-size').value),collection:[...$('batch-collection').selectedOptions].map(o=>o.value)};
+  batchPending=true;
+  for(const id of ['start','batch-size','batch-collection'])$(id).disabled=true;
+  feedback.textContent='Checking waiting posts…';
+  try{
+    const preview=await action('/api/batch/preview',body,false);
+    const cost=state.researchProvider==='local'?'Local analysis.':'Estimated cost up to $'+preview.estimatedUSD.toFixed(4)+'.';
+    if(!window.confirm('Start '+preview.count+' posts? '+cost+' '+preview.note)){
+      feedback.textContent='Batch cancelled. No posts started.';
+      return;
+    }
+    feedback.textContent='Starting batch…';
+    await action('/api/start',body,false);
+    feedback.textContent='Batch started. See progress below.';
+    try{await refresh();}catch{feedback.textContent='Batch started. Reload to check progress.';}
+  }catch(error){feedback.textContent=error.message;}
+  finally{
+    batchPending=false;
+    const blocked=state.queue.running||state.queue.active>0;
+    $('start').disabled=blocked||state.rechecks?.running||state.combining?.running||state.applying?.running;
+    for(const id of ['batch-size','batch-collection'])$(id).disabled=blocked;
+  }
+};
 $('pause').onclick=()=>action('/api/stop').then(()=>message('Stopping after the current video; no further videos will start.')).catch(()=>{});
 $('refresh-balance').onclick=()=>action('/api/balance').then(()=>message('DeepSeek balance refreshed. No research request was made.')).catch(()=>{});
 $('instagram-connect').onclick=()=>action('/api/instagram/connect').then(r=>{if(r)message(r.message);}).catch(()=>{});
@@ -382,4 +443,4 @@ $('project-add').onsubmit=event=>{event.preventDefault();action('/api/projects/s
 $('recheck-confirm').onclick=()=>{if(!recheckPreview)return;action('/api/projects/recheck/confirm',{token:recheckPreview.token,confirmed:true}).then(()=>{$('recheck-review').hidden=true;recheckPreview=null;message('Confirmed re-check started.');}).catch(()=>{});};
 $('recheck-cancel').onclick=()=>{$('recheck-review').hidden=true;recheckPreview=null;};
 
-showView();refresh().then(showView).catch(e=>message(e.message));setInterval(()=>refresh().catch(()=>message(unavailableMessage)),3000);
+showView();refresh().then(showView).catch(e=>message(e.message));setInterval(()=>{if(!busy&&!batchPending&&!document.hidden&&!polling){polling=true;refresh(false).catch(()=>message(unavailableMessage)).finally(()=>{polling=false;});}},3000);

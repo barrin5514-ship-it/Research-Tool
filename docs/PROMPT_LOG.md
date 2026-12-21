@@ -1682,3 +1682,9 @@ Done:
 Tests: new tests failed first (handoff-date-sort, handoff-restore, the two path tests), then passed. Full suite output: docs/FULL_TEST_OUTPUT_20261220_ACER_HANDOFF.txt.
 
 Not in this commit: src/server.mjs and src/acer-vision.mjs (other uncommitted work on this laptop). Push: not done, as asked.
+
+## Acer local batch and navigation repair
+
+Reproduced Start batch returning HTTP 400 with the error outside the viewport. Enabled preview and queueing for an explicitly local analyzer, with zero paid calls. Added inline feedback and guarded the controls during confirmation. Preserved collection selections during polling, removed duplicate rendering and fixed mobile navigation focus and Escape.
+
+All 388 tests passed. See docs/acer-batch-regression.txt. Isolated Chrome tests covered cancellation, three selected posts, desktop and mobile navigation. A synthetic transcript passed through the local model. After the idle restart all 1,277 saved IDs matched and a preview of three posts returned zero cost. No real saved posts were started. The existing on-demand model loader changes remain outside this commit.
