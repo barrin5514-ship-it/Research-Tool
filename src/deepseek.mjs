@@ -143,6 +143,8 @@ export function applySorting(result,raw,categories){
   return result;
  }
  result.sorting={category,confidence:sorting.confidence,reason};
+ // One decision, one place: ideas for other projects are dropped, so the post is not filed somewhere DeepSeek did not choose.
+ result.recommendations=result.recommendations.filter(r=>r.project===category);
  // The chosen category is where the post appears, so it always has an entry there.
  if(!result.recommendations.some(r=>r.project===category))result.recommendations.unshift({project:category,application:reason||result.summary,difficulty:'',estimatedCost:'Not estimated',risks:'',worthInvestigating:'',priority:'low',alreadyHave:false});
  return result;

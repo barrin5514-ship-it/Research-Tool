@@ -54,7 +54,10 @@ export class LibraryStore {
     this.db.prepare('VACUUM INTO ?').run(join(folder, `before-${table}-${Date.now()}.sqlite`));
   }
   // Puts finished posts back in line. Each keeps its saved result until a new one replaces it.
-  requeueFinished(ids){this.transaction(()=>{for(const id of ids)if(!this.db.prepare("UPDATE videos SET status='pending',attempts=0,available_at=0,error=NULL,updated_at=? WHERE id=? AND status IN ('completed','needs_analysis')").run(Date.now(),id).changes)throw Error('A finished post changed. Preview again.');});}
+  // Finished posts chosen for re-sorting wait in the queue. Their earlier status is saved, so a stopped run or a restart can put them back.
+  requeueFinished(ids){this.transaction(()=>{const waiting=this.setting('resort_waiting',{});for(const id of ids){const before=this.db.prepare('SELECT status,updated_at FROM videos WHERE id=?').get(id);if(before)waiting[id]={status:before.status,at:before.updated_at};}this.setSetting('resort_waiting',waiting);for(const id of ids)if(!this.db.prepare("UPDATE videos SET status='pending',attempts=0,available_at=0,error=NULL,updated_at=? WHERE id=? AND status IN ('completed','needs_analysis')").run(Date.now(),id).changes)throw Error('A finished post changed. Preview again.');});}
+  // Only posts still waiting are put back; a post that was re-sorted or that failed keeps its new status.
+  restoreUnfinished(){this.transaction(()=>{const waiting=this.setting('resort_waiting',{});if(!Object.keys(waiting).length)return;for(const [id,before] of Object.entries(waiting))this.db.prepare("UPDATE videos SET status=?,attempts=0,available_at=0,error=NULL,updated_at=? WHERE id=? AND status IN ('pending','retry_wait')").run(before.status,before.at,id);this.setSetting('resort_waiting',{});});}
   // What Gemini saw in each video. Found by post, or by the exact same file saved under another post.
   videoNotes(videoId,hash=''){const row=this.db.prepare('SELECT * FROM video_notes WHERE video_id=? OR file_hash=? ORDER BY video_id=? DESC LIMIT 1').get(videoId,hash,videoId);return row?{model:row.model,notes:JSON.parse(row.notes_json),at:row.at}:null;}
   saveVideoNotes({videoId,hash,model,notes,at=Date.now()}){this.db.prepare('INSERT OR REPLACE INTO video_notes VALUES(?,?,?,?,?)').run(videoId,hash,model,JSON.stringify(notes),at);}
@@ -151,7 +154,8 @@ export class LibraryStore {
     // A failed second look must not wipe the good result from the first one.
     if (status === 'failed') {
       const before = JSON.parse(this.db.prepare('SELECT result_json FROM videos WHERE id=?').get(id)?.result_json || 'null');
-      if (before?.summary && !before.analysisFailure && !before.skipReason) result = { ...before, analysisFailure: result?.analysisFailure, ...(result?.videoNotes ? { videoNotes: result.videoNotes } : {}) };
+      // keptResult marks a good result that already survived an earlier failure, so a second failure cannot wipe it either.
+      if (before?.summary && (!before.analysisFailure || before.keptResult) && !before.skipReason) result = { ...before, keptResult: true, analysisFailure: result?.analysisFailure, ...(result?.videoNotes ? { videoNotes: result.videoNotes } : {}) };
     }
     if (!['needs_analysis', 'completed', 'skipped', 'failed'].includes(status)) throw new Error('Invalid processing result');
     if (status === 'completed' && (!result?.summary || !result?.provenance)) throw new Error('Completed research requires summary and provenance');
@@ -170,7 +174,9 @@ export class LibraryStore {
   }
   recover(now = Date.now()) {
     // Interrupted jobs get one fresh attempt. Completed research is untouched.
-    return this.db.prepare("UPDATE videos SET status='pending',attempts=MAX(0,attempts-1),available_at=0,error='interrupted',updated_at=? WHERE status='running'").run(now).changes;
+    const changes = this.db.prepare("UPDATE videos SET status='pending',attempts=MAX(0,attempts-1),available_at=0,error='interrupted',updated_at=? WHERE status='running'").run(now).changes;
+    this.restoreUnfinished();
+    return changes;
   }
   interrupt(id, now = Date.now()) {
     this.db.prepare("UPDATE videos SET status='pending',attempts=MAX(0,attempts-1),available_at=0,error='interrupted',updated_at=? WHERE id=? AND status='running'").run(now,id);
