@@ -6,9 +6,11 @@ import {readFile} from 'node:fs/promises';
 // Only explicitly selected, previewed posts can use the optional text-only worker.
 export const callLimit=0.01;
 export function planFor(videos,options){
-  const paid=options.split===true?videos.filter((_,index)=>index%2===1):[];
+  // split: true sends every other post to DeepSeek, 'all' sends every post, and nothing sends none.
+  if(options.split&&options.split!==true&&options.split!=='all')throw Error('Choose local, mixed or DeepSeek analysis.');
+  const paid=options.split==='all'?[...videos]:options.split===true?videos.filter((_,index)=>index%2===1):[];
   const snapshot=videos.map(({id,url,title,collections,updated_at,status})=>({id,url,title,collections,updated_at,status}));
-  const fingerprint=createHash('sha256').update(JSON.stringify([snapshot,!!options.split,!!options.failedOnly,!!options.force])).digest('hex');
+  const fingerprint=createHash('sha256').update(JSON.stringify([snapshot,options.split||false,!!options.failedOnly,!!options.force])).digest('hex');
   return {token:randomUUID(),fingerprint,paid,expires:Date.now()+600000};
 }
 

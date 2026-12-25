@@ -43,10 +43,14 @@ async function readJson(req) {
   for await (const chunk of req) { length += chunk.length; if (length > MAX_BODY) { const error = new Error('These files are too large to upload together. Choose fewer files under 25 MB each.'); error.status = 413; throw error; } chunks.push(chunk); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid JSON request'); }
 }
-export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={}}) {
+export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={},deepseekKey=process.env.DEEPSEEK_API_KEY,deepseekFetch=fetch}) {
+  // Paid actions work whenever this session has a DeepSeek key, including when batches use the local AI (25 Dec 2026).
+  // Without one they say so straight away, instead of showing a price and then failing. Every action still asks before it spends.
+  const deepseekReady=researchProvider==='deepseek'||Boolean(deepseekKey?.trim());
+  const needDeepSeek=()=>{if(!deepseekReady)throw Error('DeepSeek is off because the tool was started without it. Close the tool and start it with Research Online to use it.');};
   const enrichment={running:false,done:0,total:0,message:'',stopped:null};
-  const savedAnalysis=new SavedAnalysis({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
-  const applyPlans=new ProjectApplyPlans({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
+  const savedAnalysis=new SavedAnalysis({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
+  const applyPlans=new ProjectApplyPlans({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   // Only allow local batches when both the server and queue use local analysis.
   function requireBatchProvider() {
     if (batches && (researchProvider === 'deepseek' && !batches.local ||
@@ -61,7 +65,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
   const sync=new SavedSync({store,browser:browserSession,isBusy:()=>researchBusy()||referenceHandoff.running,handoff:referenceHandoff});
   const wishlist=new Wishlist({store,apiKey:key,quota:braveQuota,isBusy:()=>researchBusy()||sync.running||referenceHandoff.running});
   // Brave searches use the free monthly credit, so every search still shows a cost preview.
-  const claims=new ClaimCheck({store,apiKey:process.env.DEEPSEEK_API_KEY,quota:braveQuota,isBusy:researchBusy,onUsage:record=>recordUsage(USAGE_FILE,record)});
+  const claims=new ClaimCheck({store,apiKey:deepseekKey,fetcher:deepseekFetch,quota:braveQuota,isBusy:researchBusy,onUsage:record=>recordUsage(USAGE_FILE,record)});
   let maintenance=Promise.resolve();
   const timer=setInterval(()=>{if(wishlist.running||sync.running||referenceHandoff.running)return;maintenance=sync.tick().then(()=>wishlist.tick()).catch(()=>{});},60000);timer.unref();
   // Keep a short owner-decision example for the next analysis prompt.
@@ -158,11 +162,12 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/wishlist/drops/dismiss')return send(200,wishlist.dismissDrops());
       if(sync.running||wishlist.running)throw Error('Wait for the saved-post or price check to finish.');
       if(path==='/api/posts/move'){if(savedAnalysis.running)throw Error('Wait for current research to finish.');store.moveToProject(body.id,body.projectId);return send(200,{message:'Project choice saved. No paid call.'});}
+      if(path==='/api/posts/analyze/preview'||path.startsWith('/api/claims/')||path.startsWith('/api/projects/apply/')||path.startsWith('/api/projects/combine/')||path.startsWith('/api/projects/recheck/')||path==='/api/balance')needDeepSeek();
       if(path==='/api/posts/analyze/preview')return send(200,savedAnalysis.prepare(body.id));
-      if(path==='/api/posts/analyze/confirm'){if(researchProvider!=='deepseek')throw Error('DeepSeek is unavailable.');return send(200,await savedAnalysis.confirm(body));}
+      if(path==='/api/posts/analyze/confirm'){needDeepSeek();return send(200,await savedAnalysis.confirm(body));}
       if(savedAnalysis.running)throw Error('Wait for current research to finish.');
-      if(path==='/api/claims/preview'){if(researchProvider!=='deepseek')throw Error('DeepSeek is unavailable.');if(wishlist.running)throw Error('Wait for the price check to finish.');return send(200,claims.prepare(body.id,body.indexes));}
-      if(path==='/api/claims/confirm'){if(researchProvider!=='deepseek')throw Error('DeepSeek is unavailable.');if(wishlist.running)throw Error('Wait for the price check to finish.');return send(200,await claims.confirm(body));}
+      if(path==='/api/claims/preview'){if(wishlist.running)throw Error('Wait for the price check to finish.');return send(200,claims.prepare(body.id,body.indexes));}
+      if(path==='/api/claims/confirm'){if(wishlist.running)throw Error('Wait for the price check to finish.');return send(200,await claims.confirm(body));}
       if(path==='/api/projects/apply/preview')return send(200,await applyPlans.prepare({projectId:body.projectId,videoId:body.videoId}));
       if(path==='/api/projects/apply/confirm')return send(200,applyPlans.confirm({token:body.token,confirmed:body.confirmed}));
       if(path==='/api/projects/combine/preview'){if(!combinations)throw Error('Combining is unavailable.');return send(200,combinations.prepare(body.id,body.videoIds));}
@@ -174,7 +179,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/projects/delete'){store.deleteProject(body.id,body.confirmed);return send(200,{ok:true});}
       if(path==='/api/projects/recheck/preview'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.prepare(body.id));}
       if(path==='/api/projects/recheck/confirm'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.confirm(body));}
-      if(path==='/api/posts/run/preview'||path==='/api/posts/run/confirm'){if(!batches||researchProvider!=='deepseek')throw Error('DeepSeek processing is unavailable.');if(rechecks?.status().running||combinations?.status().running)throw Error('Wait for the current research to finish.');return send(200,path.endsWith('/preview')?batches.prepareSingle(body.id):await batches.confirmSingle(body));}
+      if(path==='/api/posts/run/preview'||path==='/api/posts/run/confirm'){requireBatchProvider();if(!batches)throw Error('Processing is unavailable.');if(rechecks?.status().running||combinations?.status().running)throw Error('Wait for the current research to finish.');return send(200,path.endsWith('/preview')?batches.prepareSingle(body.id):await batches.confirmSingle(body));}
       if(path==='/api/batch/preview'){requireBatchProvider();return send(200,batches.prepareBatch(body));}
       if(path==='/api/start'){if(researchBusy())throw Error('Wait for the active research to finish.');if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');requireBatchProvider();return send(200,await batches.start(body));}
       if(path==='/api/balance'){if(!balanceTracker)throw Error('Balance lookup is unavailable.');return send(200,await balanceTracker.refresh());}
@@ -263,16 +268,18 @@ export async function start() {
     let splitKey,splitFetch;
     if(parallel&&process.env.RESEARCH_SPLIT_AVAILABLE==='1'){
       const {parseEnv}=await import('node:util');
-      splitFetch=(await import('../scripts/acer-local.cjs')).default;
+      splitFetch=await (await import('./split-request.mjs')).splitTransport();
       try{splitKey=parseEnv(await readFile(join(ROOT,'.env'),'utf8')).DEEPSEEK_API_KEY;}
       catch{console.warn('Optional DeepSeek split is unavailable. Local analysis is ready.');}
     }
-    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:parallel?splitKey:process.env.DEEPSEEK_API_KEY,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
-    const rechecks=new ProjectRechecks({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
-    const combinations=new ProjectCombinations({store,apiKey:process.env.DEEPSEEK_API_KEY,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
-    const balanceTracker=createBalanceTracker({apiKey:process.env.DEEPSEEK_API_KEY,file:join(data,'deepseek-balance.json')});
+    // The same key and sender serve every paid action. The key is passed directly, so child programs never see it.
+    const deepseekKey=parallel?splitKey:process.env.DEEPSEEK_API_KEY,deepseekFetch=splitFetch||fetch;
+    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    const rechecks=new ProjectRechecks({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    const combinations=new ProjectCombinations({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    const balanceTracker=createBalanceTracker({apiKey:deepseekKey,file:join(data,'deepseek-balance.json')});
     let close;
-    server = createApp({store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:braveKey(),braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
+    server = createApp({deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:braveKey(),braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
     await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
     console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, concurrency ${concurrency}. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
     let closing=false;

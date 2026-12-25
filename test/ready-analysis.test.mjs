@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir} from 'node:os';import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {ResearchQueue} from '../src/queue.mjs';
 import {LibraryStore} from '../src/store.mjs';
@@ -149,6 +149,25 @@ test('split requires fresh approval, sends only one text request and rejects rep
     assert.ok(store.list().every(v=>v.status==='completed'));
     await assert.rejects(batch.start(approved));
   }finally{await queue.stop();await batch.pendingWrite;await rm(dataRoot,{recursive:true,force:true});}
+});
+
+// 25 Dec 2026 (owner): DeepSeek can be picked for the whole batch, with the same price check and per-post limit.
+test('DeepSeek can be chosen for every post, never for an unknown choice, and local stays free',async t=>{
+  const batch=new BatchController({queue:{active:new Set()},store:library(t),dataRoot:tmpdir(),local:true,apiKey:'fixture'});
+  const all=batch.prepareBatch({size:3,split:'all'});
+  assert.deepEqual(all.paidTitles,['Example 1','Example 2','Example 3']);
+  assert.equal(all.estimatedUSD,0.03);
+  assert.equal(batch.prepareBatch({size:3}).estimatedUSD,0);
+  assert.throws(()=>batch.prepareBatch({size:3,split:'everything'}),/Choose local/);
+  // An approval for every other post cannot be used to send them all.
+  const half=batch.prepareBatch({size:3,split:true});
+  await assert.rejects(batch.start({size:3,split:'all',token:half.token,confirmed:true}),/approval/);
+});
+
+test('the page offers local, mixed and DeepSeek analysis, with local first',async()=>{
+  const page=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+  const select=page.match(/<select id="analysis-engine"[\s\S]*?<\/select>/)?.[0]||'';
+  assert.deepEqual([...select.matchAll(/value="([^"]*)"/g)].map(m=>m[1]),['local','alternate','all']);
 });
 
 // A later edit or stop must win over a slow worker.

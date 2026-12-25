@@ -17,3 +17,5 @@ module.exports = function approvedTextRequest(url, options) {
     throw Error('Unexpected split endpoint');
   return approved.run(true, () => fetch(url, options));
 };
+// Lets the tool find this guarded sender without loading the guard a second time.
+globalThis[Symbol.for('research-tool.approved-text-request')] = module.exports;

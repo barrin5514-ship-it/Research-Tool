@@ -162,7 +162,7 @@ function renderReferenceHandoff(value){
  $('personafy-send-selected').disabled=value.running;
  syncPersonafySelectAll();
 }
-function renderPostDetail(){const video=state.videos.find(v=>v.id===selectedPostId),panel=$('library-post-detail');panel.hidden=!video;if(!video)return;const detail=postDetail(video);$('post-detail-heading').textContent=detail.title;$('post-detail-facts').replaceChildren(...[['Collection',detail.collection],['Status',detail.status]].flatMap(([label,value])=>[el('dt',label),el('dd',value)]));$('post-detail-original').href=detail.url;const finished=Boolean(video.result?.summary?.trim()),run=finished?savedRunState(video,state):runNowState(video,state);$('post-run-controls').hidden=!finished&&!['pending','retry_wait','running'].includes(video.status);$('run-post-now').textContent=finished?'Run again':'Run now';$('run-post-now').disabled=run.disabled||busy;$('post-run-note').textContent=run.note;$('single-run-confirm').hidden=!singleRunPreview||singleRunPreview.id!==video.id;$('confirm-post-run').disabled=run.disabled||busy;if(singleRunPreview?.id===video.id){$('single-run-estimate').textContent='Analyze this post only? Estimated DeepSeek cost: about $'+singleRunPreview.estimatedUSD.toFixed(4)+'.';$('single-run-cost-note').textContent=singleRunPreview.note;}}
+function renderPostDetail(){const video=state.videos.find(v=>v.id===selectedPostId),panel=$('library-post-detail');panel.hidden=!video;if(!video)return;const detail=postDetail(video);$('post-detail-heading').textContent=detail.title;$('post-detail-facts').replaceChildren(...[['Collection',detail.collection],['Status',detail.status]].flatMap(([label,value])=>[el('dt',label),el('dd',value)]));$('post-detail-original').href=detail.url;const finished=Boolean(video.result?.summary?.trim()),run=finished?savedRunState(video,state):runNowState(video,state);$('post-run-controls').hidden=!finished&&!['pending','retry_wait','running'].includes(video.status);$('run-post-now').textContent=finished?'Run again':'Run now';$('run-post-now').disabled=run.disabled||busy;$('post-run-note').textContent=run.note;$('single-run-confirm').hidden=!singleRunPreview||singleRunPreview.id!==video.id;$('confirm-post-run').disabled=run.disabled||busy;if(singleRunPreview?.id===video.id){$('single-run-estimate').textContent='Analyze this post only? '+(singleRunPreview.estimatedUSD?'Estimated DeepSeek cost: about $'+singleRunPreview.estimatedUSD.toFixed(4)+'.':'Free, on this computer.');$('single-run-cost-note').textContent=singleRunPreview.note;}}
 function postTitleLink(video,title){const link=el('a',title||postDetail(video).title,'post-title-link');const destination=postDestination(video,state.projects||[],state.excludedCollections||[]);link.href=destination.href;link.onclick=event=>{if(destination.type==='detail'){event.preventDefault();if(selectedPostId!==video.id){singleRunPreview=null;$('post-run-status').textContent='';}selectedPostId=video.id;renderPostDetail();$('library-post-detail').focus({preventScroll:true});$('library-post-detail').scrollIntoView({block:'start'});}else{if(!document.getElementById(destination.href.slice(1))){resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();}if(!document.getElementById(destination.href.slice(1))){event.preventDefault();selectedPostId=video.id;renderPostDetail();$('library-post-detail').scrollIntoView({block:'start'});}}};return link;}
 $('close-post-detail').onclick=()=>{selectedPostId=null;singleRunPreview=null;renderPostDetail();};
 $('run-post-now').onclick=()=>{const finished=Boolean(state.videos.find(v=>v.id===selectedPostId)?.result?.summary?.trim());return action(finished?'/api/posts/analyze/preview':'/api/posts/run/preview',{id:selectedPostId}).then(preview=>{singleRunPreview={...preview,id:selectedPostId,saved:finished,note:preview.note||(finished?'Uses saved text and current projects. No download.':'')};renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
@@ -223,20 +223,22 @@ function render(){
   }
   if(!collectionPicker.selectedOptions.length&&collectionPicker.options.length)collectionPicker.options[0].selected=true;
   collectionPicker.dataset.previous=JSON.stringify([...collectionPicker.selectedOptions].map(o=>o.value));
-  if(state.researchProvider==='local')$('batch-help').textContent=$('split-analysis').checked
+  if(state.researchProvider==='local')$('batch-help').textContent=$('analysis-engine').value!=='local'
     ?'Review the marked posts, data sharing and maximum cost before approving DeepSeek.'
     :'Ready files can run two at a time. Unchanged analyses are reused unless you choose reanalysis.';
   const local=state.researchProvider==='local';
   $('analysis-options').hidden=!local;
-  if(!state.splitAvailable)$('split-analysis').checked=false;
+  // The two paid choices can be picked only when this session has a DeepSeek key.
+  if(!state.splitAvailable)$('analysis-engine').value='local';
   $('analysis-options').disabled=batchPending||q.running||q.active>0;
-  $('split-analysis').disabled=!state.splitAvailable;
-  $('split-description').textContent=state.splitAvailable?'Local by default. A split sends text and source links for marked posts to DeepSeek after confirmation. Limit $0.01 per marked post.':'Local only. Paid split is unavailable in this session.';
+  for(const option of $('analysis-engine').options)option.disabled=option.value!=='local'&&!state.splitAvailable;
+  const engine=$('analysis-engine').value,goesToDeepSeek=index=>engine==='all'||engine==='alternate'&&index%2===1;
+  $('split-description').textContent=state.splitAvailable?'Local by default. DeepSeek gets the text and source link of each marked post, after you confirm the price. Limit $0.01 per marked post.':'DeepSeek is off because the tool was started without it. Close the tool and start it with Research Online to use DeepSeek.';
   const retry=local&&$('failed-only').checked;
   const candidates=retry?state.videos.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0})):state.videos;
   const preview=nextBatch(candidates,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
   const previewScroll=$('batch-preview').scrollTop;
-  $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&$('split-analysis').checked&&index%2)row.append(el('strong','DeepSeek · paid '));
+  $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&goesToDeepSeek(index))row.append(el('strong','DeepSeek · paid '));
   row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
   $('batch-preview').scrollTop=previewScroll;
   $('batch-preview-count').textContent=preview.length+' posts in the next batch'+(q.running||q.active?' — updates as the current run finishes.':'.');
@@ -323,7 +325,7 @@ $('import').onclick=async()=>{try{const files=[...$('files').files];if(!files.le
 $('add-links').onclick=async()=>{const button=$('add-links');if(button.disabled)return;button.disabled=true;highlightedLinks=new Set();try{await submitLinks({links:$('links').value,collection:$('manual-collection').value,request:body=>action('/api/links',body),show:text=>{$('links-feedback').textContent=text;},accepted:result=>{highlightedLinks=new Set(result.ids||[]);const picker=$('batch-collection');const ids=new Set(result.ids||[]),eligible=state.videos.filter(v=>ids.has(v.id)&&['pending','retry_wait'].includes(v.status));if(!eligible.length)return 'Open its saved result, or queue another analysis if needed.';if(eligible.every(v=>collectionExcluded(v,state.excludedCollections||[])))return 'Saved in an excluded collection; include it to see it in the preview.';const chosen=[...picker.selectedOptions].map(o=>o.value),inFilter=eligible.every(v=>chosen.includes('All')||chosen.some(name=>v.collections.includes(name)||name==='Unassigned'&&!v.collections.length));if(!inFilter)for(const option of picker.options)option.selected=option.value==='All';render();const item=[...$('batch-preview').children].find(row=>ids.has(row.dataset.videoId));if(!item)return 'It is waiting in My library; the preview shows the next selected posts.';return !inFilter?'Preview now shows all collections so this link is visible.':'Highlighted in Next batch preview.';}});}finally{button.disabled=false;}};
 $('research-filter').onchange=()=>{resultFilter=$('research-filter').value;render();};
 $('batch-size').onchange=()=>render();
-for(const id of ['failed-only','force-analysis','split-analysis'])$(id).onchange=()=>render();
+for(const id of ['failed-only','force-analysis','analysis-engine'])$(id).onchange=()=>render();
 $('batch-collection').onchange=()=>{const picker=$('batch-collection');const values=[...picker.selectedOptions].map(o=>o.value),previous=JSON.parse(picker.dataset.previous||'[]');if(values.includes('All')&&!previous.includes('All'))for(const option of picker.options)option.selected=option.value==='All';else if(values.length>1)for(const option of picker.options)if(option.value==='All')option.selected=false;render();};
 // Keep progress, cancellation and errors beside Start, even on long library pages.
 $('start').onclick=async()=>{
@@ -333,7 +335,7 @@ $('start').onclick=async()=>{
   if(state.researchProvider==='local'){
     body.failedOnly=$('failed-only').checked;
     body.force=$('force-analysis').checked;
-    body.split=$('split-analysis').checked;
+    body.split={local:false,alternate:true,all:'all'}[$('analysis-engine').value];
   }
   batchPending=true;
   $('analysis-options').disabled=true;
@@ -350,7 +352,7 @@ $('start').onclick=async()=>{
     feedback.textContent='Starting batch…';
     if(preview.token)Object.assign(body,{token:preview.token,confirmed:true});
     await action('/api/start',body,false);
-    $('split-analysis').checked=false;
+    $('analysis-engine').value='local';
     $('force-analysis').checked=false;
     feedback.textContent='Batch started. See progress below.';
     try{await refresh();}catch{feedback.textContent='Batch started. Reload to check progress.';}

@@ -5,6 +5,7 @@ import {resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadPersonafyModule,personafyMediaDir} from './personafy-capture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
+import {fileKind} from './reference-acquisition.mjs';
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const run=promisify(execFile),MAX=80*1024*1024;
 const problem=(code,message)=>Object.assign(new Error(message),{code,retryable:false});
@@ -20,7 +21,7 @@ function unavailableBrowser(error){
 }
 
 /** Reuse installed capture tooling read-only. Never acquire Personafy's session. */
-export async function createBrowserFallback({capture,profileProcesses,browserPath,launch,ytDlp,runner=run,now=Date.now,wait=delay,captureDir=personafyMediaDir(),dataRoot=join(ROOT,'.research-data','browser-profiles')}={}){
+export async function createBrowserFallback({readPost,fetchFile,capture,profileProcesses,browserPath,launch,ytDlp,runner=run,now=Date.now,wait=delay,captureDir=personafyMediaDir(),dataRoot=join(ROOT,'.research-data','browser-profiles')}={}){
   const relative=resolve(dataRoot).slice(ROOT.length);
   if(!resolve(dataRoot).startsWith(ROOT+'\\')&&!resolve(dataRoot).startsWith(ROOT+'/'))throw problem('UNSAFE_PROFILE','Browser profiles must stay inside Research Agent.');
   let cursor=ROOT;
@@ -31,6 +32,8 @@ export async function createBrowserFallback({capture,profileProcesses,browserPat
   const profile=join(dataRoot,'instagram'),metaFile=join(dataRoot,'instagram-state.json'),lockFile=join(dataRoot,'capture.lock');
   await mkdir(profile,{recursive:true});
   if((await lstat(profile)).isSymbolicLink())throw problem('UNSAFE_PROFILE','Browser profile junctions are refused.');
+  // Tests that bring their own stand-in browser never reach the real post reader below.
+  const realBrowser=!capture;
   // Load Personafy's helpers. If that fails, return a stand-in that explains the problem
   // instead of letting the whole dashboard crash at start-up.
   const personafy=file=>loadPersonafyModule(file,{dir:captureDir});
@@ -48,6 +51,9 @@ export async function createBrowserFallback({capture,profileProcesses,browserPat
   }
   // Used by the saved-page reader each time it opens the signed-in browser.
   const devtools=async()=>(await personafy('devtools-browser.ts')).startDevtoolsBrowser;
+  // Reads a post page in the signed-in browser, and downloads a file address it lists. Both are the ones the reference hand-off uses.
+  if(realBrowser)readPost??=async url=>{const {readSavedPage}=await import('./saved-page.mjs');return readSavedPage({browserPath,profile,postUrl:url,startBrowser:await devtools()});};
+  fetchFile??=async url=>(await personafy('public-fetch.ts')).publicFetch(url,{maxBytes:MAX,timeoutMs:60_000,headers:{accept:'video/*,application/octet-stream'}});
   launch??=async()=>{const child=spawn(browserPath,[`--user-data-dir=${profile}`,'--no-first-run','--no-default-browser-check','--disable-sync','--new-window','https://www.instagram.com/accounts/login/'],{shell:false,windowsHide:false,detached:true,stdio:'ignore'});await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();};
   if(ytDlp===undefined){ytDlp=process.env.RESEARCH_YTDLP_PATH||null;if(!ytDlp)try{ytDlp=(await run('where.exe',['yt-dlp'],{windowsHide:true})).stdout.trim().split(/\r?\n/)[0]||null;}catch{}}
   const readMeta=async()=>{try{return JSON.parse(await readFile(metaFile,'utf8'));}catch{return {};}};
@@ -111,6 +117,27 @@ export async function createBrowserFallback({capture,profileProcesses,browserPat
           const files=(await readdir(attemptPath)).filter(x=>/^download\.(mp4|webm|mkv)$/.test(x));
           if(files.length===1){const file=join(attemptPath,files[0]);const size=(await stat(file)).size;if(size>0&&size<=MAX){await writeFile(inputPath,await readFile(file),{flag:'wx'});return {bytes:size,method:'yt-dlp'};}}
         }catch{signal?.throwIfAborted();}
+      }
+      // Instagram shows its videos only to a signed-in browser now (25 Dec 2026), so ask the signed-in page which file belongs to this post.
+      if(readPost&&meta.ownerConfirmed){
+        const warned=()=>problem('INSTAGRAM_LOGIN_REQUIRED','Instagram asked for a sign-in or security check. Check the Research Agent browser before trying again.');
+        let items=[];
+        try{items=(await readPost(source.href))?.itemList?.items||[];}
+        catch(error){signal?.throwIfAborted();if(error?.safetyStop)throw warned();}
+        signal?.throwIfAborted();
+        const video=items.find(item=>item.kind==='video');
+        if(items.length&&!video)throw problem('NO_VIDEO','This post has pictures only, so there is no video to analyze.');
+        if(video?.url){
+          let file=null;
+          try{file=await fetchFile(video.url);}catch{signal?.throwIfAborted();}
+          if([401,403,429].includes(file?.status))throw warned();
+          // Kept only if it really is a video, complete and within the size limit. Otherwise the older ways below are tried.
+          const whole=!(Number(file?.headers?.['content-length'])>file?.bytes?.length);
+          if(file?.status===200&&whole&&file.bytes?.length<=MAX&&fileKind(file.bytes)==='video'){
+            await writeFile(inputPath,file.bytes,{flag:'wx'});
+            return {bytes:file.bytes.length,method:'instagram_post_file'};
+          }
+        }
       }
       if(!capture)throw problem('BROWSER_UNAVAILABLE','Cobalt failed and no supported browser is installed.');
       const anonymous=join(attemptPath,'anonymous-browser');await mkdir(anonymous);
