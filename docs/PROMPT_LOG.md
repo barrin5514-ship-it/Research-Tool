@@ -1708,3 +1708,7 @@ Owner report: Analysis options gave no way to pick DeepSeek, and the tool felt f
 ## Every control checked (25 Dec 2026)
 
 Clicked through every button, list and tick box on an offline copy with a copied library. Fixed: Select all then Send failed above 25 posts (now 25 at a time, the rest stay ticked); pasted links in Instagram's /username/reel/ form were refused; new reference posts were hidden from the list used to send posts to Personafy; old status text stayed on screen after a new choice. All 425 tests passed (FULL_TEST_OUTPUT_20261225_CONTROLS.txt).
+
+## Kept recordings could never be retried (25 Dec 2026)
+
+A screen recording kept from an earlier failed attempt has no length in its header. A fresh recording was repaired before it was read, but a reused one was not, so Try again failed with INVALID_MEDIA every time. It now gets the same repair. The new test failed before the fix. All 426 tests passed (FULL_TEST_OUTPUT_20261225_KEPT_RECORDINGS.txt).

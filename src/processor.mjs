@@ -341,6 +341,12 @@ async function directoryBytes(directory) {
   return total;
 }
 
+// WebM files start with these four bytes, whatever the file is called.
+async function isWebm(file) {
+  const handle = await open(file, 'r');
+  try { return (await handle.read(Buffer.alloc(4), 0, 4, 0)).buffer.toString('hex') === '1a45dfa3'; } finally { await handle.close(); }
+}
+
 export async function processVideo(job, {
   scratchRoot,
   thumbnailRoot,
@@ -444,7 +450,8 @@ export async function processVideo(job, {
     acquired();
     // MediaRecorder's streaming WebM often has no duration header. Remux it
     // locally (without re-encoding) before the ordinary bounded media probe.
-    if(result.extraction.mode.startsWith('browser_recording')){
+    // A recording kept from an earlier attempt needs the same repair (25 Dec 2026).
+    if(result.extraction.mode.startsWith('browser_recording')||(result.extraction.mode==='retained'&&await isWebm(input))){
       const normalized=path.join(attempt,'normalized.webm');
       await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file','-format_whitelist','matroska,webm','-i',input,'-map','0:v:0','-map','0:a?','-c','copy','-f','webm','-y',normalized],attemptSignal);
       if((await stat(normalized)).size>MAX_BYTES)fail('SIZE_LIMIT','Normalized recording exceeds its size limit.');
