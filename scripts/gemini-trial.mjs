@@ -24,8 +24,10 @@ const lines=['# Old result next to the new one',''];
 try{
   if(!real&&!downloadOnly){for(const id of ids){const v=store.get(id);console.log(id,'| old category:',names(v?.result),'|',String(v?.result?.summary||'').slice(0,160));}console.log(`Real run: up to $${(ids.length*0.01).toFixed(2)} for DeepSeek, Gemini free. Add --yes.`);process.exit(0);}
   if(real&&!env.GEMINI_API_KEY?.trim())throw Error('Add GEMINI_API_KEY to the .env file in the Research Agent folder first.');
+  // GEMINI_MODEL set for this one command wins over .env, so another model can be tried without changing the setting.
+  const model=process.env.GEMINI_MODEL?.trim()||env.GEMINI_MODEL?.trim()||GEMINI_DEFAULT_MODEL;lines.push('Gemini model: '+model,'');
   const browser=await createBrowserFallback(),native=createWindowsExtraction();
-  const watch=real?createVideoWatcher({apiKey:env.GEMINI_API_KEY.trim(),model:env.GEMINI_MODEL?.trim()||GEMINI_DEFAULT_MODEL,store}):undefined;
+  const watch=real?createVideoWatcher({apiKey:env.GEMINI_API_KEY.trim(),model,store}):undefined;
   await mkdir(work,{recursive:true});
   for(const id of ids){
     const job=store.get(id);if(!job){console.log(id,'is not in the library.');continue;}
