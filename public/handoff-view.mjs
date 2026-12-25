@@ -28,3 +28,18 @@ export function handoffFilterText(items = [], filter = 'hide-sent') {
   const hidden = filter === 'hide-sent' ? items.length - shown : 0;
   return `Showing ${shown} of ${items.length} posts.` + (hidden ? ` ${hidden} sent post${hidden === 1 ? ' is' : 's are'} hidden.` : '');
 }
+
+// The tool sends at most 25 posts at a time, slowly, to be gentle with Instagram. Extra choices stay ticked for the next press.
+export const SEND_LIMIT = 25;
+export function firstTurn(ids, limit = SEND_LIMIT) {
+  const now = ids.slice(0, limit), later = ids.slice(limit);
+  return { now, later, note: later.length ? ` ${later.length} more are still ticked. Press Send again when these finish.` : '' };
+}
+
+// Posts that can be picked for Personafy: reference posts still waiting come first, then everything else.
+// Reference posts already sent, or handled before the hand-off was switched on, are left out.
+export function pickable(videos, { sent, waiting = [] }) {
+  const ready = new Set(waiting), isReference = video => (video.collections || []).some(name => String(name).trim().toLowerCase() === 'reference');
+  const open = videos.filter(video => video.url && !sent.has(video.id));
+  return [...open.filter(video => ready.has(video.id)), ...open.filter(video => !ready.has(video.id) && !isReference(video))];
+}

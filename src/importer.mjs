@@ -51,13 +51,15 @@ export function normalizeInstagramUrl(raw) {
     || parsed.username || parsed.password || parsed.port) {
     throw new Error("That isn't an Instagram post link.");
   }
-  const path = parsed.pathname.match(/^\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{3,64})\/?$/);
+  // Instagram also writes post links with the username first: /username/reel/CODE/ (December 2026).
+  const path = parsed.pathname.match(/^\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{3,64})\/?$/)
+    || parsed.pathname.match(/^\/[A-Za-z0-9._]{1,30}\/(?:p|reel|reels)\/([A-Za-z0-9_-]{3,64})\/?$/);
   if (!path) throw new Error("That isn't an Instagram post link.");
   const shortcode = path[1];
   return { url: `https://www.instagram.com/p/${shortcode}/`, shortcode };
 }
 
-export function normalizePastedPostUrl(raw){try{const result=normalizeInstagramUrl(raw);if(!/^\/(?:p|reel|reels)\//.test(new URL(raw).pathname))throw Error();return result;}catch{throw Error("That isn't an Instagram post link.");}}
+export function normalizePastedPostUrl(raw){try{const result=normalizeInstagramUrl(raw);if(!/^\/(?:[A-Za-z0-9._]{1,30}\/)?(?:p|reel|reels)\//.test(new URL(raw).pathname))throw Error();return result;}catch{throw Error("That isn't an Instagram post link.");}}
 
 function parseHtml(text, add, warn) {
   const raw = text.replace(/<!--[\s\S]*?-->/g, '')
