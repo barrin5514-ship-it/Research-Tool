@@ -46,7 +46,8 @@ function readPost(post) {
     const children = post.carousel_media;
     const stated = post.carousel_media_count;
     if (!Array.isArray(children) || !Number.isInteger(stated) || stated !== children.length) return null;
-    if (stated < 2 || stated > MAX_ITEMS) return null;
+    // A slideshow can hold a single picture (seen 25 Dec 2026).
+    if (stated < 1 || stated > MAX_ITEMS) return null;
     nodes = children;
   }
   const items = nodes.map((node, index) => readItem(node, index + 1));

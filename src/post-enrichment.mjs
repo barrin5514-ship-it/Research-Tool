@@ -110,6 +110,7 @@ export async function enrichPosts({
   }
   let done = 0;
   let stopped = null;
+  let gone = 0;
   for (let index = 0; index < candidates.length; index += 1) {
     const video = candidates[index];
     try {
@@ -134,6 +135,8 @@ export async function enrichPosts({
       done += 1;
       onProgress({ done, total: candidates.length, id: video.id });
     } catch (error) {
+      // A removed post is only skipped; the others can still be read.
+      if (error?.code === 'POST_UNAVAILABLE') { gone += 1; if (index < candidates.length - 1) await wait(delayMs); continue; }
       stopped = error.safetyStop
         ? 'Instagram needs a sign-in or security check. Reconnect the browser, then try again.'
         : String(error.message || 'The caption or thumbnail could not be read.').slice(0, 180);
@@ -142,5 +145,6 @@ export async function enrichPosts({
     }
     if (index < candidates.length - 1) await wait(delayMs);
   }
-  return { done, total: candidates.length, stopped, message: stopped || (done ? `Updated ${done} post${done === 1 ? '' : 's'}.` : 'No posts needed captions or thumbnails.') };
+  const missing = gone ? ` ${gone} ${gone === 1 ? 'is' : 'are'} no longer on Instagram.` : '';
+  return { done, total: candidates.length, stopped, message: stopped || (done || gone ? `Updated ${done} post${done === 1 ? '' : 's'}.${missing}` : 'No posts needed captions or thumbnails.') };
 }

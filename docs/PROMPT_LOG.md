@@ -1712,3 +1712,7 @@ Clicked through every button, list and tick box on an offline copy with a copied
 ## Kept recordings could never be retried (25 Dec 2026)
 
 A screen recording kept from an earlier failed attempt has no length in its header. A fresh recording was repaired before it was read, but a reused one was not, so Try again failed with INVALID_MEDIA every time. It now gets the same repair. The new test failed before the fix. All 426 tests passed (FULL_TEST_OUTPUT_20261225_KEPT_RECORDINGS.txt).
+
+## Posts wrongly refused by the reference hand-off (25 Dec 2026)
+
+Seven posts would not go to Personafy. Causes, each found on a real post and reproduced in a failing test first: phone pictures with a note about a second (HDR) picture that Instagram drops were treated as damaged; a slideshow holding one picture was refused; a removed post opens the account's profile page, which gave a misleading reason and let the caption loader save the profile's words as the caption. One removed post also stopped the caption loader for every later post. JPEG pictures are now also checked more strictly, so a half-downloaded one is refused. All 432 tests passed (FULL_TEST_OUTPUT_20261225_REFUSED_POSTS.txt).

@@ -123,7 +123,7 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
         const warned=()=>problem('INSTAGRAM_LOGIN_REQUIRED','Instagram asked for a sign-in or security check. Check the Research Agent browser before trying again.');
         let items=[];
         try{items=(await readPost(source.href))?.itemList?.items||[];}
-        catch(error){signal?.throwIfAborted();if(error?.safetyStop)throw warned();}
+        catch(error){signal?.throwIfAborted();if(error?.safetyStop)throw warned();if(error?.code==='POST_UNAVAILABLE')throw problem('POST_UNAVAILABLE',error.message);}
         signal?.throwIfAborted();
         const video=items.find(item=>item.kind==='video');
         if(items.length&&!video)throw problem('NO_VIDEO','This post has pictures only, so there is no video to analyze.');
