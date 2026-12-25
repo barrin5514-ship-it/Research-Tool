@@ -33,7 +33,7 @@ import {sendToCoachLab} from './coachlab.mjs';
 import {DRAFT_PROFILES} from './project-drafts.mjs';
 import {enrichPosts} from './post-enrichment.mjs';
 import {createStaticResolver} from './static-files.mjs';
-import {createVideoWatcher,GEMINI_DEFAULT_MODEL} from './gemini-video.mjs';
+import {createVideoWatcher,geminiModels} from './gemini-video.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE_FILE=process.env.RESEARCH_USAGE_FILE||join(ROOT,'.research-data','deepseek-usage.jsonl');
@@ -279,7 +279,7 @@ export async function start() {
     // Gemini is read the same private way. It stays off without a key, and when the offline launcher blocks the internet.
     let settings={};try{settings=(await import('node:util')).parseEnv(await readFile(join(ROOT,'.env'),'utf8'));}catch{}
     const geminiKey=(process.env.GEMINI_API_KEY||settings.GEMINI_API_KEY||'').trim(),offline=Boolean(globalThis[Symbol.for('research-tool.approved-text-request')]);
-    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,model:(process.env.GEMINI_MODEL||settings.GEMINI_MODEL||'').trim()||GEMINI_DEFAULT_MODEL,store}):null;
+    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,...geminiModels(settings,process.env),store}):null;
     if(!geminiKey)console.log('Gemini video analysis is off: add GEMINI_API_KEY to the .env file in the Research Agent folder, then restart.');
     batches=new BatchController({gemini,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});

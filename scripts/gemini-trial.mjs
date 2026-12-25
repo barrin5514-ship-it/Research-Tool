@@ -11,7 +11,7 @@ import {processVideo} from '../src/processor.mjs';
 import {createBrowserFallback} from '../src/browser-fallback.mjs';
 import {createWindowsExtraction} from '../src/windows-extraction.mjs';
 import {createDeepSeekResearch} from '../src/deepseek.mjs';
-import {createVideoWatcher,GEMINI_DEFAULT_MODEL} from '../src/gemini-video.mjs';
+import {createVideoWatcher,geminiModels} from '../src/gemini-video.mjs';
 import {recordUsage} from '../src/deepseek-usage.mjs';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..'),data=join(ROOT,'.research-data'),work=join(data,'gemini-trial');
@@ -25,9 +25,9 @@ try{
   if(!real&&!downloadOnly){for(const id of ids){const v=store.get(id);console.log(id,'| old category:',names(v?.result),'|',String(v?.result?.summary||'').slice(0,160));}console.log(`Real run: up to $${(ids.length*0.01).toFixed(2)} for DeepSeek, Gemini free. Add --yes.`);process.exit(0);}
   if(real&&!env.GEMINI_API_KEY?.trim())throw Error('Add GEMINI_API_KEY to the .env file in the Research Agent folder first.');
   // GEMINI_MODEL set for this one command wins over .env, so another model can be tried without changing the setting.
-  const model=process.env.GEMINI_MODEL?.trim()||env.GEMINI_MODEL?.trim()||GEMINI_DEFAULT_MODEL;lines.push('Gemini model: '+model,'');
+  const models=geminiModels(env,process.env);lines.push('Gemini model: '+models.model+(models.fallbackModel?', or '+models.fallbackModel+' when it is overloaded':''),'');
   const browser=await createBrowserFallback(),native=createWindowsExtraction();
-  const watch=real?createVideoWatcher({apiKey:env.GEMINI_API_KEY.trim(),model,store}):undefined;
+  const watch=real?createVideoWatcher({apiKey:env.GEMINI_API_KEY.trim(),...models,store}):undefined;
   await mkdir(work,{recursive:true});
   for(const id of ids){
     const job=store.get(id);if(!job){console.log(id,'is not in the library.');continue;}
@@ -43,7 +43,7 @@ try{
       lines.push(`## ${id} (${Math.round(e.durationSeconds||0)} s, sound track: ${e.hasAudio?'yes':'no'})`,`- Caption: ${String(job.title).replace(/\s+/g,' ').slice(0,140)}`,
         `- OLD category: ${names(job.result)}`,`- OLD summary: ${job.result?.summary||'none'}`,
         `- NEW category: ${n.needsReview?'Needs Review ('+n.needsReview.reason+')':n.sorting?n.sorting.category+' ('+n.sorting.confidence+': '+n.sorting.reason+')':names(n)}`,`- NEW summary: ${n.summary||n.analysisFailure||'none'}`,
-        ...(n.videoNotes?[`- Gemini saw: ${n.videoNotes.summary}`,`- Speech: ${n.videoNotes.speech.slice(0,200)||'none'}`,`- On-screen text: ${n.videoNotes.onScreenText.join(' / ').slice(0,300)||'none'}`,`- Gemini confidence: ${n.videoNotes.confidence}`]:[]),
+        ...(n.videoNotes?[`- Gemini saw: ${n.videoNotes.summary}`,`- Speech: ${n.videoNotes.speech.slice(0,200)||'none'}`,`- On-screen text: ${n.videoNotes.onScreenText.join(' / ').slice(0,300)||'none'}`,`- Gemini confidence: ${n.videoNotes.confidence}, model: ${n.videoNotes.model}`]:[]),
         `- Notes: ${e.warnings.join(' ')||'none'}`,`- DeepSeek cost: $${cost.toFixed(5)}`,'');
     }catch(error){lines.push(`## ${id}`,`- Stopped: ${error.message}`,'');if(error.stopBatch)break;}
   }

@@ -6,6 +6,13 @@ import {open} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 export const GEMINI_DEFAULT_MODEL='gemini-3.8-flash';
+export const GEMINI_DEFAULT_FALLBACK='gemini-3.6-flash';
+/** The model to try first, and the one to use when the first is overloaded. "off" means no second model. */
+export function geminiModels(settings={},override={}){
+  const pick=name=>String(override[name]||settings[name]||'').trim();
+  const model=pick('GEMINI_MODEL')||GEMINI_DEFAULT_MODEL,second=pick('GEMINI_FALLBACK_MODEL')||GEMINI_DEFAULT_FALLBACK;
+  return {model,fallbackModel:second.toLowerCase()==='off'||second===model?'':second};
+}
 // The first try, then up to three more after a pause.
 const MAX_TRIES=4;
 const text={type:'string'},list={type:'array',items:text};
@@ -67,7 +74,7 @@ export async function fileHash(file){const hash=createHash('sha256');for await(c
 async function videoType(file){const handle=await open(file,'r');try{return (await handle.read(Buffer.alloc(4),0,4,0)).buffer.toString('hex')==='1a45dfa3'?'video/webm':'video/mp4';}finally{await handle.close();}}
 
 /** One video: upload, wait until Google has prepared it, analyze, then always delete the uploaded copy. */
-export async function analyzeVideo({client,model,file,signal,pollMs=3000,readyMs=180000,onWarning=()=>{}}){
+export async function analyzeVideo({client,model,fallbackModel='',file,signal,pollMs=3000,readyMs=180000,onWarning=()=>{},onModel=()=>{}}){
   const mimeType=await videoType(file);
   let uploaded;
   try{
@@ -81,10 +88,19 @@ export async function analyzeVideo({client,model,file,signal,pollMs=3000,readyMs
       info=await client.files.get({name:uploaded.name,config:{abortSignal:signal}});
     }
     // store:false asks Google not to keep this request for later retrieval. The SDK's own hidden retries are off: tries are counted below.
-    const answer=await client.interactions.create({model,store:false,
+    const ask=(name,limitMs)=>client.interactions.create({model:name,store:false,
       input:[{type:'video',uri:info.uri||uploaded.uri,mime_type:mimeType},{type:'text',text:PROMPT}],
       response_format:{type:'text',mime_type:'application/json',schema:VIDEO_NOTES_SCHEMA}
-    },{retries:{strategy:'none'},maxRetries:0,fetch_options:{signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(180000)])}});
+    },{retries:{strategy:'none'},maxRetries:0,fetch_options:{signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(limitMs)])}});
+    let answer;
+    try{answer=await ask(model,fallbackModel?90000:180000);onModel(model);}
+    catch(error){
+      // Only an overloaded or silent model is replaced. Limits, a bad key and refused videos are handled as before.
+      if(!fallbackModel||signal?.aborted||geminiProblem(error).code!=='GEMINI_UNAVAILABLE')throw error;
+      onWarning(`${model} is overloaded or not answering, so ${fallbackModel} is used for this video.`);
+      // The same uploaded copy is used, so the video is not sent again.
+      answer=await ask(fallbackModel,180000);onModel(fallbackModel);
+    }
     let raw;try{raw=JSON.parse(answer.output_text);}catch{throw new GeminiError('GEMINI_BAD_ANSWER','Gemini returned an answer that could not be used.');}
     return normalizeVideoNotes(raw);
   }finally{
@@ -102,7 +118,7 @@ export async function geminiClient(apiKey){
  * Returns {notes} from the saved copy or from Gemini, or {warning} when the older method should be used instead.
  * Only a used-up limit is thrown, so the batch can stop and carry on next time.
  */
-export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,store,client,wait=(ms,signal)=>sleep(ms,undefined,{signal}),log=line=>console.warn(line),pollMs}){
+export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,fallbackModel='',store,client,wait=(ms,signal)=>sleep(ms,undefined,{signal}),log=line=>console.warn(line),pollMs}){
   let line=Promise.resolve(),ready=client;
   const watch=async({job,inputPath,signal})=>{
     // The same video is never sent twice, even when it was saved under two posts.
@@ -112,10 +128,12 @@ export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,store,clie
       signal?.throwIfAborted();
       try{
         ready??=await geminiClient(apiKey);
-        const notes=await analyzeVideo({client:ready,model,file:inputPath,signal,onWarning:log,...(pollMs!==undefined?{pollMs}:{})});
+        // Remember which model really answered, so the saved notes say so.
+        let used=model;
+        const notes=await analyzeVideo({client:ready,model,fallbackModel,onModel:name=>{used=name;},file:inputPath,signal,onWarning:log,...(pollMs!==undefined?{pollMs}:{})});
         // Saved before DeepSeek is asked, so a later problem never costs a second look.
-        store.saveVideoNotes({videoId:job.id,hash,model,notes});
-        return {notes:{...notes,model}};
+        store.saveVideoNotes({videoId:job.id,hash,model:used,notes});
+        return {notes:{...notes,model:used}};
       }catch(error){
         signal?.throwIfAborted();
         const problem=geminiProblem(error);

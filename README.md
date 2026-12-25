@@ -45,7 +45,7 @@ Gemini watches the real video and describes it. DeepSeek then sorts the post usi
 
 1. On a new computer, run `npm install` once in this folder.
 2. Make a free key at https://aistudio.google.com/apikey, in a Google project **without billing**. Google may use free-tier content to improve its products.
-3. Open the `.env` file in this folder and add `GEMINI_API_KEY=` followed by the key. `GEMINI_MODEL` is optional (default `gemini-3.8-flash`). Restart the tool.
+3. Open the `.env` file in this folder and add `GEMINI_API_KEY=` followed by the key. `GEMINI_MODEL` is optional (default `gemini-3.8-flash`). If that model is overloaded, `gemini-3.6-flash` is used for that video; the next video tries the first model again. `GEMINI_FALLBACK_MODEL` changes the second model, or `off` switches it off. Restart the tool.
 4. In My library, under Analysis options, choose **DeepSeek for every post**, then Start. The price is shown first. Free local analysis does not use Gemini.
 
 - Each description is saved, so a video is never sent twice. The copy uploaded to Google is deleted straight after.
