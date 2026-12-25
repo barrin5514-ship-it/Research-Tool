@@ -20,8 +20,11 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     // one is, and their file addresses. It is the only thing a hand-off trusts. It
     // comes from the same page load, so no extra request is made.
     const code=new URL(postUrl).pathname.split('/').filter(Boolean).pop();
-    const blocks=await evalPage(`Array.from(document.querySelectorAll('script[type="application/json"]')).map(s=>s.textContent||'').filter(t=>t.includes('${POST_ANSWER}')&&t.includes(${JSON.stringify(code)})).slice(0,6)`);
-    metadata.itemList=postItemList(blocks,code);
+    // The page can add the list a few seconds after the rest, so look a few more times before giving up (25 Dec 2026).
+    for(let look=0;look<6&&!metadata.itemList;look++){
+      if(look)await wait(2000);
+      metadata.itemList=postItemList(await evalPage(`Array.from(document.querySelectorAll('script[type="application/json"]')).map(s=>s.textContent||'').filter(t=>t.includes('${POST_ANSWER}')&&t.includes(${JSON.stringify(code)})).slice(0,6)`),code);
+    }
     metadata.mediaCount=metadata.itemList?.itemCount??null;
     if(metadata.itemList)metadata.hasVideo=metadata.itemList.items.some(item=>item.kind==='video');
 if(captureThumbnail){

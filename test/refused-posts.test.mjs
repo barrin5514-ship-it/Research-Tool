@@ -107,3 +107,27 @@ test('one removed post does not stop the captions of the others, and gets no mad
   assert.equal(store.get('Gone01').title, 'Instagram post');
   assert.equal(store.get('Here01').title, 'Hello');
 });
+
+test('the item list is read even when the page adds it a few seconds late', async () => {
+  let looks = 0;
+  const cdp = {
+    on: () => () => {},
+    send: async (method, params = {}) => {
+      if (method === 'Target.createTarget') return { targetId: 'target' };
+      if (method === 'Target.attachToTarget') return { sessionId: 'own' };
+      if (method !== 'Runtime.evaluate') return {};
+      return { result: { value: vm.runInNewContext(params.expression, {
+        location: { origin: 'https://www.instagram.com', pathname: '/p/Late01/' }, URL,
+        document: { title: 'Post', body: { innerText: 'A normal post' }, querySelector: () => null,
+          querySelectorAll: selector => selector.includes('application/json') && ++looks > 2 ? [{ textContent: pageBlock(carousel('Late01', [photo('a'), photo('b')])) }] : [] },
+      }) } };
+    },
+  };
+  const waits = [];
+  const read = () => readSavedPage({ browserPath: 'installed', profile: 'p', postUrl: 'https://www.instagram.com/p/Late01/', wait: async ms => { waits.push(ms); }, startBrowser: async () => ({ cdp, stop: async () => {} }) });
+  assert.equal((await read()).itemList?.itemCount, 2);
+  // A page that never gives the list is still given up on, after a short while.
+  looks = -1000; waits.length = 0;
+  assert.equal((await read()).itemList, null);
+  assert.ok(waits.reduce((sum, ms) => sum + ms, 0) <= 20000);
+});

@@ -1716,3 +1716,7 @@ A screen recording kept from an earlier failed attempt has no length in its head
 ## Posts wrongly refused by the reference hand-off (25 Dec 2026)
 
 Seven posts would not go to Personafy. Causes, each found on a real post and reproduced in a failing test first: phone pictures with a note about a second (HDR) picture that Instagram drops were treated as damaged; a slideshow holding one picture was refused; a removed post opens the account's profile page, which gave a misleading reason and let the caption loader save the profile's words as the caption. One removed post also stopped the caption loader for every later post. JPEG pictures are now also checked more strictly, so a half-downloaded one is refused. All 432 tests passed (FULL_TEST_OUTPUT_20261225_REFUSED_POSTS.txt).
+
+## Item list read too early (25 Dec 2026)
+
+A real check found 31 new posts but sent only three: the post page can add Instagram's item list a few seconds after the rest, and the tool looked once. It now looks up to six times, two seconds apart. Posts not reached yet say so instead of having no reason. The new test failed before the fix. All 433 tests passed (FULL_TEST_OUTPUT_20261225_LATE_LIST.txt).
