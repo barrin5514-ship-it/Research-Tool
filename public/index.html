@@ -176,6 +176,7 @@
 <legend>Analysis options</legend>
 <label><input type="checkbox" id="failed-only"> Retry failed posts only</label>
 <label><input type="checkbox" id="force-analysis"> Reanalyze unchanged inputs</label>
+<label><input type="checkbox" id="resort-finished"> Re-sort finished posts with Gemini (needs DeepSeek for every post)</label>
 <label for="analysis-engine">Analyze with</label>
 <select id="analysis-engine" autocomplete="off"><option value="local" selected>Local AI on this computer (free)</option><option value="alternate">DeepSeek for every other post (paid)</option><option value="all">DeepSeek for every post (paid)</option></select>
 <p id="split-description" class="small"></p>
@@ -188,7 +189,7 @@
 <div class="section-head"><div><p class="eyebrow">02 / UNDERSTAND</p><h2 id="research-heading">Research Results</h2><p>What it is, why it may help, and a practical next step. Open “Give me more” for the evidence.</p></div></div>
 <p class="small"><a id="project-results-link" href="#project-ideas">Videos matched to a project are in Project ideas (0)</a></p>
 <p class="small"><a id="recipe-results-link" href="#recipes">Recipes are in the Recipes tab (0)</a></p>
-<label for="research-filter">Show results</label><select id="research-filter"><option value="all">All results</option><option value="just-finished">Just finished</option></select>
+<label for="research-filter">Show results</label><select id="research-filter"><option value="all">All results</option><option value="just-finished">Just finished</option><option value="needs-review">Needs Review</option></select>
 <section id="destination-suggestions" class="panel destination-panel" aria-labelledby="destination-heading">
 <h3 id="destination-heading">Suggested destinations</h3>
 <p class="small">Suggestions only. Nothing is sent until you tick posts and choose a send button. Personafy suggestions and corrections are in the Personafy section. Corrections teach later analyses.</p>

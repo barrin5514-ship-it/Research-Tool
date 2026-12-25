@@ -15,16 +15,20 @@ const MAX_BYTES = 80 * 1024 * 1024;
 const MAX_SECONDS = 180;
 const MAX_FRAMES = 6;
 const ATTEMPT_MS = 360_000;
+// Extra time when Gemini watches the video: it may wait for its turn and for Google's per-minute limit.
+const WATCH_MS = 900_000;
 const RESERVED = new Set(['.git', '.agents', '.codex', '.aws']);
 const OWNER_TAG = 'research-agent-video-attempt-v1';
 const OWNER_FILE = '.research-agent-owner.json';
 
 export class ProcessingError extends Error {
-  constructor(code, message, { retryable = false, retryAfterMs, cause } = {}) {
+  constructor(code, message, { retryable = false, retryAfterMs, cause, stopBatch = false } = {}) {
     super(message, { cause });
     this.name = 'ProcessingError';
     this.code = code;
     this.retryable = retryable;
+    // Asks the queue to put this post back and stop the batch.
+    this.stopBatch = stopBatch;
     if (Number.isFinite(retryAfterMs)) this.retryAfterMs = retryAfterMs;
   }
 }
@@ -358,6 +362,7 @@ export async function processVideo(job, {
   publicFetcher,
   fixturePath,
   analyze,
+  watchVideo,
   extract,
   nativeExtract,
   acquireFallback,
@@ -370,7 +375,7 @@ export async function processVideo(job, {
   const attempt = await mkdtemp(path.join(root, 'video-attempt-'));
   const owner = { tag: OWNER_TAG, pid: process.pid, token: randomUUID(), createdAt: new Date().toISOString() };
   const result = baseResult(job, Boolean(fixturePath));
-  const attemptSignal = signals(signal, ATTEMPT_MS);
+  const attemptSignal = signals(signal, watchVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
   // A Personafy reference post is media for its library; this cleaner must never delete it.
   const referenceJob = (job.collections || []).some((name) => String(name).trim().toLowerCase() === 'reference');
   const retainedRoot = await safeWorkspacePath(path.join(path.dirname(root), 'retained-media'), { create: true });
@@ -538,9 +543,24 @@ export async function processVideo(job, {
       } catch { interruption(attemptSignal);result.extraction.warnings.push('Analyzer extraction failed; retry after checking its local dependencies.'); }
     }
     if (!analyze) return { status: 'needs_analysis', result };
+    // Gemini watches the real file first. If it cannot, the reason is noted and the older method below still runs.
+    let videoNotes;
+    if (watchVideo) {
+      try {
+        const watched = await watchVideo({ job, inputPath: input, durationSeconds: duration, signal: attemptSignal });
+        videoNotes = watched?.notes;
+        if (watched?.warning) result.extraction.warnings.push(watched.warning);
+      } catch (error) {
+        interruption(attemptSignal);
+        if (error.code?.startsWith?.('GEMINI_')) throw new ProcessingError(error.code, error.message + ' The batch stopped here. Start another batch later to carry on.', { stopBatch: true });
+        result.extraction.warnings.push('Gemini could not watch this video, so the older method was used.');
+      }
+      interruption(attemptSignal);
+      if (videoNotes) result.videoNotes = videoNotes;
+    }
     let analyzed;
     try {
-      analyzed = await abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath) }), attemptSignal);
+      analyzed = await abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath), ...(videoNotes ? { videoNotes } : {}) }), attemptSignal);
     } catch (error) {
       interruption(attemptSignal);
       result.extraction.warnings.push('Research provider is unavailable or failed. Analysis remains incomplete. Retry when the provider is available.');
@@ -560,7 +580,7 @@ export async function processVideo(job, {
     for (const field of ['visualFindings', 'claims', 'recommendations']) {
       if (Array.isArray(analyzed[field])) result[field] = analyzed[field].slice(0, 100);
     }
-    for(const field of ['validationWarnings','savedAnswerDetails','inputWarnings'])if(analyzed[field])result[field]=analyzed[field];
+    for(const field of ['validationWarnings','savedAnswerDetails','inputWarnings','sorting','needsReview'])if(analyzed[field])result[field]=analyzed[field];
     if(analyzed.analysisKey)result.analysisKey=analyzed.analysisKey;
     if(analyzed.reused)result.reused=true;
     if(normalizeRecipe(analyzed.recipe))result.recipe=normalizeRecipe(analyzed.recipe);
@@ -573,7 +593,7 @@ export async function processVideo(job, {
     const researchComplete = Boolean(result.transcript?.trim()) && analyzed.researchStatus === 'complete' && analyzed.sourceVerification === 'completed';
     result.researchStatus = result.transcript?.trim() ? 'requires_verification' : 'visual_only';
     result.extraction.analysisStatus = researchComplete ? 'completed' : 'required';
-    result.extraction.visionStatus = ['local-evidence-rules','deepseek'].includes(analyzed.provenance?.provider) ? 'not_analyzed' : 'analyzed';
+    result.extraction.visionStatus = videoNotes ? 'analyzed' : ['local-evidence-rules','deepseek'].includes(analyzed.provenance?.provider) ? 'not_analyzed' : 'analyzed';
     if(analyzed.usage)result.usage=analyzed.usage;
     result.extraction.transcriptionStatus = result.transcript ? 'provided_by_local_analyzer' : 'unavailable';
     if (fixturePath) {

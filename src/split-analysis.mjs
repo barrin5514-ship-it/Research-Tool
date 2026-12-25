@@ -10,7 +10,7 @@ export function planFor(videos,options){
   if(options.split&&options.split!==true&&options.split!=='all')throw Error('Choose local, mixed or DeepSeek analysis.');
   const paid=options.split==='all'?[...videos]:options.split===true?videos.filter((_,index)=>index%2===1):[];
   const snapshot=videos.map(({id,url,title,collections,updated_at,status})=>({id,url,title,collections,updated_at,status}));
-  const fingerprint=createHash('sha256').update(JSON.stringify([snapshot,options.split||false,!!options.failedOnly,!!options.force])).digest('hex');
+  const fingerprint=createHash('sha256').update(JSON.stringify([snapshot,options.split||false,!!options.failedOnly,!!options.force,...(options.resort?['resort']:[])])).digest('hex');
   return {token:randomUUID(),fingerprint,paid,expires:Date.now()+600000};
 }
 
@@ -41,7 +41,9 @@ export function splitAnalyzer(batch,{apiKey,fetcher,onUsage,store}){
     };
     check();
     const analyze=createDeepSeekResearch({
-      apiKey,approved:true,getProjects:()=>[],autoApplyPlans:false,retryOnInvalid:false,
+      apiKey,approved:true,
+      // Sorting needs the owner's categories. They are sent only with Gemini's description, and kept short to stay under the price limit.
+      getProjects:()=>input.videoNotes?store.activeProjects().map(p=>({...p,profile:null,description:p.description.slice(0,400)})):[],autoApplyPlans:false,retryOnInvalid:false,
       fetcher:async(target,options)=>{
         const body=JSON.parse(options.body);
         if(target!==DEEPSEEK_ENDPOINT||body.model!=='deepseek-flash'||body.max_tokens!==1200||
@@ -67,7 +69,7 @@ export function splitAnalyzer(batch,{apiKey,fetcher,onUsage,store}){
         await onUsage(record);
       }
     });
-    // No image, audio, project description or prior owner decision goes to this worker.
-    return analyze({...input,frames:[],job:{...input.job,collections:[]}});
+    // No image, audio or prior owner decision goes to this worker.
+    return analyze({...input,frames:[],job:{...input.job,collections:input.videoNotes?input.job.collections:[]}});
   };
 }

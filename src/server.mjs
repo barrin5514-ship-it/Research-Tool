@@ -33,6 +33,7 @@ import {sendToCoachLab} from './coachlab.mjs';
 import {DRAFT_PROFILES} from './project-drafts.mjs';
 import {enrichPosts} from './post-enrichment.mjs';
 import {createStaticResolver} from './static-files.mjs';
+import {createVideoWatcher,GEMINI_DEFAULT_MODEL} from './gemini-video.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE_FILE=process.env.RESEARCH_USAGE_FILE||join(ROOT,'.research-data','deepseek-usage.jsonl');
@@ -92,7 +93,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(req.method==='GET'&&path.startsWith('/api/thumbnails/')){try{return send(200,await readThumbnail(thumbnailRoot,path.slice('/api/thumbnails/'.length)),'image/jpeg');}catch{return send(404,{error:'Thumbnail unavailable'});}}
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
-      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
+      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
         limitations:['Choose up to 25 videos. Downloads are paced separately from local analysis.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
@@ -257,6 +258,7 @@ export async function start() {
         scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),
         cobaltUrl:'http://127.0.0.1:9100',signal,...gate,extract,nativeExtract,
         analyze:parallel?input=>batches.localAnalysis(input,analyze,process.env.RESEARCH_LOCAL_MODEL):analyze,
+        ...(batches?.gemini?{watchVideo:input=>batches.watchVideo(input)}:{}),
         acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)
       });
     };
@@ -274,7 +276,12 @@ export async function start() {
     }
     // The same key and sender serve every paid action. The key is passed directly, so child programs never see it.
     const deepseekKey=parallel?splitKey:process.env.DEEPSEEK_API_KEY,deepseekFetch=splitFetch||fetch;
-    batches=new BatchController({store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    // Gemini is read the same private way. It stays off without a key, and when the offline launcher blocks the internet.
+    let settings={};try{settings=(await import('node:util')).parseEnv(await readFile(join(ROOT,'.env'),'utf8'));}catch{}
+    const geminiKey=(process.env.GEMINI_API_KEY||settings.GEMINI_API_KEY||'').trim(),offline=Boolean(globalThis[Symbol.for('research-tool.approved-text-request')]);
+    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,model:(process.env.GEMINI_MODEL||settings.GEMINI_MODEL||'').trim()||GEMINI_DEFAULT_MODEL,store}):null;
+    if(!geminiKey)console.log('Gemini video analysis is off: add GEMINI_API_KEY to the .env file in the Research Agent folder, then restart.');
+    batches=new BatchController({gemini,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const combinations=new ProjectCombinations({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const balanceTracker=createBalanceTracker({apiKey:deepseekKey,file:join(data,'deepseek-balance.json')});

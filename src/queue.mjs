@@ -66,6 +66,8 @@ export class ResearchQueue {
         })
         .catch(error => {
           if (controller.signal.aborted) { this.store.interrupt(job.id,this.now()); return; }
+          // The free Gemini limit is used up: put this post back and stop. The next run carries on from here.
+          if (error.stopBatch) { this.store.interrupt(job.id,this.now()); this.pause(error.message); return; }
           if (error.retryAfterMs) this.pausedUntil = Math.max(this.pausedUntil,this.now()+Math.min(3600000,error.retryAfterMs));
           this.store.fail(job.id, error, this.now());if(this.store.get(job.id)?.status==='failed')this.finished.add(job.id);
         }).finally(() => {

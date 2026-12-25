@@ -1,4 +1,4 @@
-import {nextBatch} from '../public/batch-preview.mjs';
+import {nextBatch,finishedWithoutGemini} from '../public/batch-preview.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {mkdir,readFile,writeFile,readdir,stat} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -12,8 +12,13 @@ import {analysisFingerprint,reusableResult} from './ready-analysis.mjs';
 export class BatchController{
  // Use the same frozen selection for the preview and the confirmed run.
  selection(options){
-   const {failedOnly=false,collection='All',size=10,id}=options;
+   const {failedOnly=false,collection='All',size=10,id,resort=false}=options;
    let list=this.store.list();
+   // Owner's choice only: finished posts that Gemini has not watched yet.
+   if(resort){
+     if(failedOnly||options.split!=='all'||!this.gemini)throw Error('To re-sort finished posts, choose DeepSeek for every post, and add GEMINI_API_KEY first.');
+     list=finishedWithoutGemini(list).map(v=>({...v,status:'pending',available_at:0}));
+   }
    if(failedOnly)list=list.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0}));
    return nextBatch(list,{size,collection,id,excluded:this.store.excludedCollections()});
  }
@@ -28,8 +33,16 @@ export class BatchController{
    return {...result,analysisKey:key};
  }
 
+ // Gemini watches only posts that go to DeepSeek in this confirmed batch. Free local posts are unchanged.
+ async watchVideo(input){
+   const batch=this.current,id=input.job.id;
+   if(!this.gemini||!batch?.budget.active||batch.stopped||this.store.isExcluded(this.store.get(id)))return;
+   if(!(this.local?batch.paid:batch.budget.videos).some(v=>v.id===id))return;
+   return this.gemini(input);
+ }
+
  // Local analysis uses the same queue without authorizing any paid requests.
- constructor({store,queue,dataRoot,apiKey,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
+ constructor({store,queue,dataRoot,apiKey,gemini=null,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,gemini,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
  async start(options={}){
   const {size=10,collection='All',id}=options;
   if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');
@@ -37,14 +50,14 @@ export class BatchController{
   if(!this.local&&!this.apiKey?.trim())throw Error('Configure the server-side DeepSeek key first.');
   const selected=this.selection(options);
   const plan=planFor(selected,options);
-  const guarded=options.split||options.failedOnly||options.force||options.token;
+  const guarded=options.split||options.failedOnly||options.force||options.token||options.resort;
   if(guarded){
     if(!this.local)throw Error('Local options are unavailable.');
     validatePlan(this.preview,plan,options);
     this.preview=null;
   }
   const videos=selected.map(({id,url,title,collections})=>({id,url,title,collections}));
-  if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':'No waiting videos are available in this collection.');
+  if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':options.resort?'No finished posts are left to re-sort in this selection.':'No waiting videos are available in this collection.');
   this.starting=true;this.cancelStart=false;
   try{
     await this.pendingWrite;
@@ -67,13 +80,15 @@ export class BatchController{
         this.store.retry(id);
       }
     });
+    // Finished posts keep their old result until the new one is ready.
+    if(options.resort)this.store.requeueFinished(videos.map(v=>v.id));
     return this.queue.start(size,new Set(videos.map(v=>v.id)));
   }catch(error){this.end();throw error;}
   finally{this.starting=false;}
  }
  singleSnapshot(id){const video=this.store.get(id);if(!video||!['pending','retry_wait'].includes(video.status)||(video.available_at||0)>Date.now())throw Error('Choose a waiting post that is ready to run.');if(isTestFixture(video)||this.store.isExcluded(video))throw Error('This post is excluded from processing.');const projects=this.store.activeProjects();return {video,projects,fingerprint:createHash('sha256').update(JSON.stringify({id:video.id,url:video.url,title:video.title,status:video.status,collections:video.collections,projects})).digest('hex')};}
  prepareSingle(id){if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish before running one post.');const snapshot=this.singleSnapshot(id),projectContext=Object.fromEntries(snapshot.projects.map(p=>[p.name,p.description]));const baseEstimate=estimateResearchRequest({job:snapshot.video,transcript:'x'.repeat(INPUT_LIMITS.transcriptCharacters),ocr:Array.from({length:INPUT_LIMITS.ocrSnippets},()=>({text:'x'.repeat(INPUT_LIMITS.ocrSnippetCharacters)})),projectContext});const estimatedUSD=baseEstimate+AUTO_APPLY_MAX_PER_POST*APPLY_MAX_USD;this.singlePreview={id,token:randomUUID(),at:Date.now(),fingerprint:snapshot.fingerprint};/* The local AI is free, so no DeepSeek price is shown for it. */if(this.local)return {id,token:this.singlePreview.token,title:snapshot.video.title,estimatedUSD:0,note:'Uses the local model on this computer. No paid API calls.'};return {id,token:this.singlePreview.token,title:snapshot.video.title,estimatedUSD,note:'Estimate assumes a full transcript and on-screen text. Actual cost depends on the extracted text; skipped content costs nothing.'};}
- prepareBatch(options={}){const {size=10,collection='All'}=options;if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');if(![3,5,10,25].includes(size))throw Error('Choose 3, 5, 10 or 25 videos.');const videos=this.selection(options);if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':'No waiting videos are available in this collection.');
+ prepareBatch(options={}){const {size=10,collection='All'}=options;if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish.');if(![3,5,10,25].includes(size))throw Error('Choose 3, 5, 10 or 25 videos.');const videos=this.selection(options);if(!videos.length)throw Error(options.failedOnly?'No failed posts in this selection.':options.resort?'No finished posts are left to re-sort in this selection.':'No waiting videos are available in this collection.');
   // The local model has no token charge and never generates paid apply plans.
   if(this.local){
     if(options.split&&!this.apiKey?.trim())throw Error('DeepSeek split is unavailable. Select local analysis.');
@@ -83,9 +98,9 @@ export class BatchController{
     this.preview={token:plan.token,fingerprint:plan.fingerprint,expires:plan.expires};
     const titles=plan.paid.map(v=>v.title||v.id);
     return {count:videos.length,token:plan.token,estimatedUSD:plan.paid.length*callLimit,paidTitles:titles,
-      note:titles.length?'DeepSeek receives the source URL, caption, transcript, on-screen text and research override for the listed posts. No media or project history. One call per listed post, up to $0.01 each.':'Uses the local model on this computer. No paid API calls.'};
+      note:titles.length?'DeepSeek receives the source URL, caption, transcript, on-screen text and research override for the listed posts. No media or project history. One call per listed post, up to $0.01 each.'+(this.gemini?' Gemini watches each listed video first (free tier): Google receives the video file, and DeepSeek also gets its description, the post collections and your project names and descriptions.':''):'Uses the local model on this computer. No paid API calls.'};
   }
-  if(options.failedOnly||options.split||options.force)throw Error('These controls require local mode.');
+  if(options.failedOnly||options.split||options.force||options.resort)throw Error('These controls require local mode.');
   const projects=this.store.activeProjects(),projectContext=Object.fromEntries(projects.map(p=>[p.name,p.description]));const perVideo=estimateResearchRequest({job:videos[0],transcript:'x'.repeat(INPUT_LIMITS.transcriptCharacters),ocr:Array.from({length:INPUT_LIMITS.ocrSnippets},()=>({text:'x'.repeat(INPUT_LIMITS.ocrSnippetCharacters)})),projectContext});const estimatedUSD=perVideo*videos.length+videos.length*AUTO_APPLY_MAX_PER_POST*APPLY_MAX_USD;return {count:videos.length,estimatedUSD,note:'Upper estimate includes '+AUTO_APPLY_MAX_PER_POST+' automatic apply plans per post, capped at $0.01 each. Actual cost depends on extracted text and matches.'};}
  async confirmSingle({token,confirmed}){const preview=this.singlePreview;if(confirmed!==true||!preview||preview.token!==token||Date.now()-preview.at>600000)throw Error('Review the estimated cost and confirm this post first.');if(this.starting||this.queue.running||this.queue.active.size)throw Error('Wait for the current batch to finish before running one post.');if(this.singleSnapshot(preview.id).fingerprint!==preview.fingerprint)throw Error('The post or projects changed. Review the estimated cost again.');this.singlePreview=null;return this.start({size:1,id:preview.id});}
  end(){const batch=this.current;if(!batch||!batch.budget.active)return;batch.budget.active=false;this.pendingWrite=this.pendingWrite.then(async()=>{const b=JSON.parse(await readFile(batch.file,'utf8'));b.active=false;await writeBudget(batch.file,b);});this.pendingWrite.catch(()=>{});}

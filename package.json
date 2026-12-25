@@ -12,5 +12,8 @@
     "test:media": "node scripts/media-smoke.mjs",
     "doctor": "node --use-system-ca --use-env-proxy scripts/doctor.mjs",
     "hooks:install": "git config core.hooksPath .githooks"
+  },
+  "dependencies": {
+    "@google/genai": "3.12.0"
   }
 }

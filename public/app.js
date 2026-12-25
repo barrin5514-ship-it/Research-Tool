@@ -5,7 +5,7 @@ import {submitLinks,previewTitle} from './add-links.mjs';
 import {displayRoutes,projectVideoIdeas,projectResultAnchor} from './result-routing.mjs';
 import {lastRunOutcome} from './last-run.mjs';
 import {INPUT_LIMITS,validateImportFile} from './input-limits.mjs';
-import {nextBatch} from './batch-preview.mjs';
+import {nextBatch,finishedWithoutGemini} from './batch-preview.mjs';
 import {switchKey,postJson} from './sync-controls.mjs';
 // Status words and the "hide sent" filter for the hand-off list.
 import {handoffLabel,filterHandoffs,handoffFilterText,firstTurn,pickable} from './handoff-view.mjs';
@@ -233,9 +233,12 @@ function render(){
   $('analysis-options').disabled=batchPending||q.running||q.active>0;
   for(const option of $('analysis-engine').options)option.disabled=option.value!=='local'&&!state.splitAvailable;
   const engine=$('analysis-engine').value,goesToDeepSeek=index=>engine==='all'||engine==='alternate'&&index%2===1;
-  $('split-description').textContent=state.splitAvailable?'Local by default. DeepSeek gets the text and source link of each marked post, after you confirm the price. Limit $0.01 per marked post.':'DeepSeek is off because the tool was started without it. Close the tool and start it with Research Online to use DeepSeek.';
+  $('split-description').textContent=state.splitAvailable?'Local by default. DeepSeek gets the text and source link of each marked post, after you confirm the price. Limit $0.01 per marked post.'+(state.geminiReady?' Gemini watches each marked video first (free).':' Gemini is off: add GEMINI_API_KEY to the .env file and restart.'):'DeepSeek is off because the tool was started without it. Close the tool and start it with Research Online to use DeepSeek.';
   const retry=local&&$('failed-only').checked;
-  const candidates=retry?state.videos.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0})):state.videos;
+  // Re-sorting needs Gemini and is always the owner's own choice.
+  if(!state.geminiReady)$('resort-finished').checked=false;
+  $('resort-finished').disabled=!state.geminiReady;
+  const candidates=local&&$('resort-finished').checked?finishedWithoutGemini(state.videos).map(v=>({...v,status:'pending',available_at:0})):retry?state.videos.filter(v=>v.status==='failed').map(v=>({...v,status:'pending',available_at:0})):state.videos;
   const preview=nextBatch(candidates,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
   const previewScroll=$('batch-preview').scrollTop;
   $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&goesToDeepSeek(index))row.append(el('strong','DeepSeek · paid '));
@@ -266,11 +269,11 @@ function render(){
   $('library-items').replaceChildren(...selected.slice(0,visibleLimit).map(video=>{const row=el('article',undefined,'library-row'+(batchIds.has(video.id)?' batch-picked':''));const title=video.result?.title||video.title;row.append(postTitleLink(video,title.length>130?title.slice(0,127)+'…':title),el('span',videoStatus(video),'pill'));const link=el('a','Original post');link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);if(video.status==='failed'){row.append(el('p',failedReason(video),'small'));const retry=el('button','Try again','secondary');retry.onclick=()=>action('/api/retry',{id:video.id}).catch(()=>{});row.append(retry);}if(collectionExcluded(video,excluded))row.append(el('span','Excluded collection','pill'));if(visualReference(video))row.append(el('span','Skipped: visual reference','pill'));if(video.septemberOnly)row.append(el('span','September export only','pill'));return row;}));
   if(!selected.length)$('library-items').append(el('p','No posts left to do in this collection. Finished notes are in Research results.'));
   if(selected.length>visibleLimit){const more=el('button',`Show 25 more (${selected.length-visibleLimit} remaining)`,'secondary');more.onclick=()=>{visibleLimit+=25;render();};$('library-items').append(more);}
-  const researched=routes.research.filter(x=>resultFilter!=='just-finished'||batchIds.has(x.id));
+  const researched=routes.research.filter(x=>resultFilter==='needs-review'?x.result?.needsReview:resultFilter!=='just-finished'||batchIds.has(x.id));
   $('results').replaceChildren(...researched.slice(0,visibleLimit).map(compactResult));
   renderResearchSendTools();
   renderDestinationSuggestions();
-  if(!researched.length)$('results').append(el('div',resultFilter==='just-finished'?'No results from the latest batch yet.':'No research results yet.','empty'));
+  if(!researched.length)$('results').append(el('div',resultFilter==='needs-review'?'Nothing needs review.':resultFilter==='just-finished'?'No results from the latest batch yet.':'No research results yet.','empty'));
   if(researched.length>visibleLimit){const more=el('button','Show more results','secondary');more.onclick=()=>{visibleLimit+=25;render();};$('results').append(more);}
   renderDashboard(state);
 }
@@ -283,6 +286,16 @@ function card(video,{includeId=true,scope=''}={}){
   top.append(heading,el('span',videoStatus(video),'pill'));box.append(top);if(video.result)box.append(thumbnailNode(document,video.thumbnailUrl));
   if(['pending','retry_wait'].includes(video.status)&&video.result?.provenance?.provider==='deepseek')box.append(el('p','Queued for another analysis. Start a batch to run it; the notes below are from the previous analysis.','small'));
   if(video.septemberOnly)box.append(el('p','September export only','pill'));
+  // A post DeepSeek was unsure about: say why and let the owner choose the project.
+  if(video.result?.needsReview&&!['pending','running','retry_wait'].includes(video.status)){
+    const review=video.result.needsReview,row=el('div',undefined,'review'),select=el('select'),move=el('button','Move to project','secondary');
+    box.append(el('p','Needs Review: '+review.reason+(review.suggested?.length?' Possible match: '+review.suggested.join(', ')+'.':'')));
+    select.setAttribute('aria-label','Choose a project: '+(video.result.title||video.title));select.append(new Option('Choose a project',''));
+    for(const project of state.projects||[])select.append(new Option(project.name,project.id));
+    select.value=moveChoices.get(video.id)||'';select.onchange=()=>moveChoices.set(video.id,select.value);
+    move.onclick=()=>action('/api/posts/move',{id:video.id,projectId:select.value}).then(()=>message('Project choice saved. No paid call.')).catch(()=>{});
+    row.append(select,move);box.append(row);
+  }
   const answers=answerSections(video);
   if(video.result?.recipe){const recipe=video.result.recipe;const recipeBox=el('div',undefined,'recipe-card');recipeBox.append(el('h4','Ingredients'));const ingredients=el('ul');recipe.ingredients.forEach(line=>ingredients.append(el('li',line)));recipeBox.append(ingredients);if(!recipe.ingredients.length)recipeBox.append(el('p','Ingredients not given.'));recipeBox.append(el('h4','Instructions'));const steps=el('ol');recipe.instructions.forEach(line=>steps.append(el('li',line)));recipeBox.append(steps);if(!recipe.instructions.length)recipeBox.append(el('p','Steps not shown.'));if(!recipe.fullRecipeShown)recipeBox.append(el('p','Full recipe not shown in the video','notice'));box.append(recipeBox);
   }else if(answers){
@@ -312,6 +325,7 @@ function card(video,{includeId=true,scope=''}={}){
     for(const warning of [...(result.extraction?.warnings||[]),...(result.validationWarnings||[]),...(result.inputWarnings||[])])content.append(el('p',warning,'small'));
     const facts=el('div',undefined,'facts');
     for(const [label,value] of [['Evidence status',result.verification||'NOT VERIFIED'],['Extracted samples',`${result.extraction?.framesExtracted??0} frames · ${Math.round(result.extraction?.durationSeconds??0)} seconds`],['Transcript',result.transcript||'Not available'],['Media retention','Temporary videos, audio and analysis frames are removed. One small preview image may be kept.']]){const fact=el('div',undefined,'fact');fact.append(el('strong',label),el('span',value));facts.append(fact);}content.append(facts);
+    if(result.videoNotes){const notes=result.videoNotes;content.append(el('h4','What Gemini saw'),el('p',notes.summary),el('p','Confidence: '+notes.confidence+(notes.unclear?.length?'. Unclear: '+notes.unclear.join('; '):''),'small'));if(notes.onScreenText?.length)content.append(el('p','On-screen text: '+notes.onScreenText.join(' · '),'small'));if(notes.takeaways?.length)content.append(el('p','Takeaways: '+notes.takeaways.join(' · '),'small'));}
     if(result.ocr?.length){content.append(el('h4','On-screen text (Windows OCR)'));const lines=el('ul');for(const entry of result.ocr)lines.append(el('li',entry.text||''));content.append(lines);}
     if(result.visualFindings?.length){content.append(el('h4','Visual observations'));const list=el('ul');for(const finding of result.visualFindings)list.append(el('li',typeof finding==='string'?finding:JSON.stringify(finding)));content.append(list);}
     if(result.claims?.length){content.append(el('h4','Claims to verify'));const list=el('ul');for(const claim of result.claims){const text=typeof claim==='string'?claim:claim.claim;const row=el('li',`${text} — ${claim.status||'NOT VERIFIED'}`);if(claim.reason)row.append(el('span',' — '+claim.reason,'small'));for(const source of claim.sources||[]){try{const url=new URL(source.url);if(url.protocol!=='https:')continue;const link=el('a',` · ${source.title||url.hostname}`);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}catch{}}list.append(row);}content.append(list);content.append(el('p','Checked claims cite the public pages that were found. The saved result stays NOT VERIFIED; unchecked claims keep NOT VERIFIED.','small'));}
@@ -325,7 +339,7 @@ $('import').onclick=async()=>{try{const files=[...$('files').files];if(!files.le
 $('add-links').onclick=async()=>{const button=$('add-links');if(button.disabled)return;button.disabled=true;highlightedLinks=new Set();try{await submitLinks({links:$('links').value,collection:$('manual-collection').value,request:body=>action('/api/links',body),show:text=>{$('links-feedback').textContent=text;},accepted:result=>{highlightedLinks=new Set(result.ids||[]);const picker=$('batch-collection');const ids=new Set(result.ids||[]),eligible=state.videos.filter(v=>ids.has(v.id)&&['pending','retry_wait'].includes(v.status));if(!eligible.length)return 'Open its saved result, or queue another analysis if needed.';if(eligible.every(v=>collectionExcluded(v,state.excludedCollections||[])))return 'Saved in an excluded collection; include it to see it in the preview.';const chosen=[...picker.selectedOptions].map(o=>o.value),inFilter=eligible.every(v=>chosen.includes('All')||chosen.some(name=>v.collections.includes(name)||name==='Unassigned'&&!v.collections.length));if(!inFilter)for(const option of picker.options)option.selected=option.value==='All';render();const item=[...$('batch-preview').children].find(row=>ids.has(row.dataset.videoId));if(!item)return 'It is waiting in My library; the preview shows the next selected posts.';return !inFilter?'Preview now shows all collections so this link is visible.':'Highlighted in Next batch preview.';}});}finally{button.disabled=false;}};
 $('research-filter').onchange=()=>{resultFilter=$('research-filter').value;render();};
 $('batch-size').onchange=()=>render();
-for(const id of ['failed-only','force-analysis','analysis-engine'])$(id).onchange=()=>render();
+for(const id of ['failed-only','force-analysis','resort-finished','analysis-engine'])$(id).onchange=()=>render();
 $('batch-collection').onchange=()=>{const picker=$('batch-collection');const values=[...picker.selectedOptions].map(o=>o.value),previous=JSON.parse(picker.dataset.previous||'[]');if(values.includes('All')&&!previous.includes('All'))for(const option of picker.options)option.selected=option.value==='All';else if(values.length>1)for(const option of picker.options)if(option.value==='All')option.selected=false;render();};
 // Keep progress, cancellation and errors beside Start, even on long library pages.
 $('start').onclick=async()=>{
@@ -335,6 +349,7 @@ $('start').onclick=async()=>{
   if(state.researchProvider==='local'){
     body.failedOnly=$('failed-only').checked;
     body.force=$('force-analysis').checked;
+    body.resort=$('resort-finished').checked;
     body.split={local:false,alternate:true,all:'all'}[$('analysis-engine').value];
   }
   batchPending=true;
@@ -354,6 +369,7 @@ $('start').onclick=async()=>{
     await action('/api/start',body,false);
     $('analysis-engine').value='local';
     $('force-analysis').checked=false;
+    $('resort-finished').checked=false;
     feedback.textContent='Batch started. See progress below.';
     try{await refresh();}catch{feedback.textContent='Batch started. Reload to check progress.';}
   }catch(error){feedback.textContent=error.message;}

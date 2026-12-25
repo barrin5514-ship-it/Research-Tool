@@ -21,7 +21,7 @@ Speech transcription, OCR and general visual reasoning are different capabilitie
 
 ## Safety and limits
 
-No paid calls are authorized for the current acceptance work. No new packages, providers or models are installed. The current free test harness never imports the paid adapter. Existing DeepSeek behavior and its approval guard are preserved.
+No paid calls are authorized for the current acceptance work. The current free test harness never imports the paid adapter. Existing DeepSeek behavior and its approval guard are preserved.
 
 Processing uses owned temporary directories and removes recordings, frames, audio and browser playback cache after each attempt. Source limits remain 80 MiB, 180 seconds, six sampled frames, and a six-minute overall timeout. Playback recording is limited to 90 seconds; partial recordings are rejected. Browser buffering can exceed the final 80 MiB acceptance cap, so one worker is enforced. Capture attempts have polite delays and a daily ceiling.
 
@@ -38,3 +38,18 @@ Imported metadata, research and history remain under ignored .research-data/libr
 The full Instagram export remains in Downloads. The CLI importer can read its two JSON entries directly from a ZIP in memory using the existing Windows runtime; the dashboard accepts extracted JSON/HTML files. See [import correction](docs/IMPORT_CORRECTION.md) for the confirmed counts.
 
 General visual-model accuracy across clips and independent semantic fact verification remain unverified. Do not describe this MVP as fully autonomous or claim word-perfect transcription. To test existing local vision as well, add `--vision` to the real acceptance command. It stages capture and speech first, loads the installed model for one sampled frame, and unloads afterward; it is slower and memory-sensitive. An Instagram post may also require manual login, be deleted or fail on the presentation day; use the preserved real result as the fallback demonstration.
+
+## Gemini video step
+
+Gemini watches the real video and describes it. DeepSeek then sorts the post using that description, into your existing projects or New ideas. If it is not sure, the post is marked Needs Review.
+
+1. On a new computer, run `npm install` once in this folder.
+2. Make a free key at https://aistudio.google.com/apikey, in a Google project **without billing**. Google may use free-tier content to improve its products.
+3. Open the `.env` file in this folder and add `GEMINI_API_KEY=` followed by the key. `GEMINI_MODEL` is optional (default `gemini-3.8-flash`). Restart the tool.
+4. In My library, under Analysis options, choose **DeepSeek for every post**, then Start. The price is shown first. Free local analysis does not use Gemini.
+
+- Each description is saved, so a video is never sent twice. The copy uploaded to Google is deleted straight after.
+- If today's free limit is used up, the batch stops. Start another batch the next day to carry on.
+- If Gemini cannot read a video, the reason is shown on the post and the older method is used.
+- To re-sort finished posts, tick **Re-sort finished posts with Gemini** as well. Nothing is re-sorted unless you tick it. A post keeps its old result until the new one is ready.
+- To compare old and new results without changing any post: `node --use-system-ca scripts/gemini-trial.mjs --yes <post codes>` (up to five).

@@ -20,6 +20,8 @@ export async function analysisFingerprint(input,settings){
   const {job,transcript,ocr,frames=[]}=input;
   const hash=createHash('sha256');
   hash.update(JSON.stringify([1,settings,job.id,job.url,job.title,job.collections,job.researchOverride,transcript,ocr]));
+  // A post that now has Gemini's description must not reuse an answer made without it.
+  if(input.videoNotes)hash.update(JSON.stringify(input.videoNotes));
   for(const frame of frames){
     input.signal?.throwIfAborted();
     const bytes=await readFile(frame.path);

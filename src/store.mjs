@@ -3,13 +3,14 @@ import {randomUUID} from 'node:crypto';
 import {PROJECT_CONTEXT} from './research.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const REVIEW_STATES = ['New', 'Under Review', 'Approved', 'Rejected', 'Implemented'];
 export class LibraryStore {
   constructor(file) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
+    this.backupBefore(file, 'video_notes');
     this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS videos (
         id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL,
@@ -39,11 +40,25 @@ export class LibraryStore {
       CREATE TABLE IF NOT EXISTS destination_feedback(video_id TEXT NOT NULL,destination TEXT NOT NULL,action TEXT NOT NULL,reason TEXT,example TEXT,at INTEGER NOT NULL,PRIMARY KEY(video_id,destination));
       CREATE TABLE IF NOT EXISTS project_profiles(project_id TEXT PRIMARY KEY,what TEXT NOT NULL DEFAULT '',uses TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS media_cleanup(video_id TEXT PRIMARY KEY,freed_bytes INTEGER NOT NULL,at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS video_notes(video_id TEXT PRIMARY KEY,file_hash TEXT NOT NULL,model TEXT NOT NULL,notes_json TEXT NOT NULL,at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS project_apply_plans(project_id TEXT NOT NULL,video_id TEXT NOT NULL,plan_json TEXT NOT NULL,usage_json TEXT,created_at INTEGER NOT NULL,PRIMARY KEY(project_id,video_id));
     `);
     this.transaction(()=>{if(!this.db.prepare("SELECT 1 FROM project_settings WHERE key='seeded'").get()){for(const name of ['Pennywise','Personafy','Tech','Dev Squad AI','Sims 4 Upgrades'])this.saveProject({name,description:PROJECT_CONTEXT[name]});this.db.prepare("INSERT INTO project_settings VALUES('seeded','1')").run();}if(!this.db.prepare("SELECT 1 FROM project_settings WHERE key='exclusions_seeded'").get()){this.db.prepare("INSERT OR IGNORE INTO collection_exclusions VALUES('reference','reference')").run();this.db.prepare("INSERT INTO project_settings VALUES('exclusions_seeded','1')").run();}});
     this.migrateDemoDescriptions();
   }
+  // Copies an existing library to the backups folder once, before a new table is added to it.
+  backupBefore(file, table) {
+    const has = name => this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+    if (file === ':memory:' || !has('videos') || has(table)) return;
+    const folder = join(dirname(file), 'backups'); mkdirSync(folder, { recursive: true });
+    this.db.prepare('VACUUM INTO ?').run(join(folder, `before-${table}-${Date.now()}.sqlite`));
+  }
+  // Puts finished posts back in line. Each keeps its saved result until a new one replaces it.
+  requeueFinished(ids){this.transaction(()=>{for(const id of ids)if(!this.db.prepare("UPDATE videos SET status='pending',attempts=0,available_at=0,error=NULL,updated_at=? WHERE id=? AND status IN ('completed','needs_analysis')").run(Date.now(),id).changes)throw Error('A finished post changed. Preview again.');});}
+  // What Gemini saw in each video. Found by post, or by the exact same file saved under another post.
+  videoNotes(videoId,hash=''){const row=this.db.prepare('SELECT * FROM video_notes WHERE video_id=? OR file_hash=? ORDER BY video_id=? DESC LIMIT 1').get(videoId,hash,videoId);return row?{model:row.model,notes:JSON.parse(row.notes_json),at:row.at}:null;}
+  saveVideoNotes({videoId,hash,model,notes,at=Date.now()}){this.db.prepare('INSERT OR REPLACE INTO video_notes VALUES(?,?,?,?,?)').run(videoId,hash,model,JSON.stringify(notes),at);}
+  logEvent(videoId,action,detail,at=Date.now()){this.db.prepare('INSERT INTO events(video_id,action,detail,at) VALUES(?,?,?,?)').run(videoId,action,String(detail).slice(0,500),at);}
   setting(key,fallback){const row=this.db.prepare('SELECT value FROM project_settings WHERE key=?').get(key);return row?JSON.parse(row.value):fallback;}
   setSetting(key,value){this.db.prepare('INSERT OR REPLACE INTO project_settings VALUES(?,?)').run(key,JSON.stringify(value));}
   logCheck(kind,result,at=Date.now()){this.db.prepare('INSERT INTO scheduled_checks(kind,result_json,at) VALUES(?,?,?)').run(kind,JSON.stringify(result),at);}
@@ -74,7 +89,7 @@ export class LibraryStore {
   // Save judged claim labels without changing the overall saved result. Claims that
   // were not checked keep their "NOT VERIFIED" status.
   updateClaims(id,checked){const video=this.get(id);if(!video?.result)throw Error('Saved result is unavailable.');this.transaction(()=>{const list=Array.isArray(video.result.claims)?video.result.claims:[];for(const entry of Array.isArray(checked)?checked:[]){const index=list.findIndex(item=>(typeof item==='string'?item:item?.claim)===entry.claim);const merged={...(typeof list[index]==='object'?list[index]:{}),claim:entry.claim,status:entry.status,reason:entry.reason,sources:entry.sources,checkedAt:entry.checkedAt,method:entry.method};if(index>=0)list[index]=merged;else list.push(merged);}video.result.claims=list;video.result.claimsCheckedAt=Date.now();video.result.verification='NOT VERIFIED';this.db.prepare('UPDATE videos SET result_json=?,updated_at=? WHERE id=?').run(JSON.stringify(video.result),Date.now(),id);});}
-  applyManual(id,result){const choice=this.db.prepare('SELECT * FROM manual_projects WHERE video_id=?').get(id);const project=choice&&this.projects().find(p=>p.id===choice.project_id);if(!project||!result)return result;return {...result,recommendations:[...(result.recommendations||[]).filter(r=>r.project!=='New ideas'&&r.projectId!==project.id&&r.project!==project.name),{projectId:project.id,project:project.name,application:choice.application,manual:true}]};}
+  applyManual(id,result){const choice=this.db.prepare('SELECT * FROM manual_projects WHERE video_id=?').get(id);const project=choice&&this.projects().find(p=>p.id===choice.project_id);if(!project||!result)return result;/* The owner's choice settles a post that needed review. */const {needsReview,...settled}=result;return {...settled,recommendations:[...(result.recommendations||[]).filter(r=>r.project!=='New ideas'&&r.projectId!==project.id&&r.project!==project.name),{projectId:project.id,project:project.name,application:choice.application,manual:true}]};}
   setExportPresence(september,october){return this.transaction(()=>{for(const v of this.list())this.db.prepare('INSERT OR REPLACE INTO export_presence VALUES(?,?,?)').run(v.id,Number(september.has(v.id)),Number(october.has(v.id)));});}
   transaction(fn) {
     this.db.exec('BEGIN IMMEDIATE');
@@ -133,6 +148,11 @@ export class LibraryStore {
       delete result.autoApplyPlans;
     }
     if(result?.skipReason==='visual_reference')this.db.prepare('INSERT OR IGNORE INTO reference_history VALUES(?,?,?)').run(id,this.db.prepare('SELECT result_json FROM videos WHERE id=?').get(id)?.result_json||null,now);
+    // A failed second look must not wipe the good result from the first one.
+    if (status === 'failed') {
+      const before = JSON.parse(this.db.prepare('SELECT result_json FROM videos WHERE id=?').get(id)?.result_json || 'null');
+      if (before?.summary && !before.analysisFailure && !before.skipReason) result = { ...before, analysisFailure: result?.analysisFailure, ...(result?.videoNotes ? { videoNotes: result.videoNotes } : {}) };
+    }
     if (!['needs_analysis', 'completed', 'skipped', 'failed'].includes(status)) throw new Error('Invalid processing result');
     if (status === 'completed' && (!result?.summary || !result?.provenance)) throw new Error('Completed research requires summary and provenance');
     this.db.prepare("UPDATE videos SET status=?,result_json=?,updated_at=?,error=?,review_status='New' WHERE id=?")
