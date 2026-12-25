@@ -131,3 +131,26 @@ test('the item list is read even when the page adds it a few seconds late', asyn
   assert.equal((await read()).itemList, null);
   assert.ok(waits.reduce((sum, ms) => sum + ms, 0) <= 20000);
 });
+
+test('a reel link is read from its ordinary post page, because the reels viewer has no item list', async () => {
+  let opened = '';
+  const cdp = {
+    on: () => () => {},
+    send: async (method, params = {}) => {
+      if (method === 'Target.createTarget') return { targetId: 'target' };
+      if (method === 'Target.attachToTarget') return { sessionId: 'own' };
+      if (method === 'Page.navigate') opened = new URL(params.url).pathname;
+      if (method !== 'Runtime.evaluate') return {};
+      return { result: { value: vm.runInNewContext(params.expression, {
+        location: { origin: 'https://www.instagram.com', pathname: opened }, URL,
+        document: { title: 'Post', body: { innerText: 'A normal post' }, querySelector: () => null,
+          querySelectorAll: selector => selector.includes('application/json') && opened.startsWith('/p/') ? [{ textContent: pageBlock(carousel('Reel01', [photo('a'), photo('b')])) }] : [] },
+      }) } };
+    },
+  };
+  for (const kind of ['reel', 'reels', 'p']) {
+    const meta = await readSavedPage({ browserPath: 'installed', profile: 'p', postUrl: 'https://www.instagram.com/' + kind + '/Reel01/', wait: async () => {}, startBrowser: async () => ({ cdp, stop: async () => {} }) });
+    assert.equal(opened, '/p/Reel01/');
+    assert.equal(meta.itemList?.itemCount, 2, kind);
+  }
+});

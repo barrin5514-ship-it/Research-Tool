@@ -1720,3 +1720,7 @@ Seven posts would not go to Personafy. Causes, each found on a real post and rep
 ## Item list read too early (25 Dec 2026)
 
 A real check found 31 new posts but sent only three: the post page can add Instagram's item list a few seconds after the rest, and the tool looked once. It now looks up to six times, two seconds apart. Posts not reached yet say so instead of having no reason. The new test failed before the fix. All 433 tests passed (FULL_TEST_OUTPUT_20261225_LATE_LIST.txt).
+
+## Reel links were opened in the reels viewer (25 Dec 2026)
+
+This was the main reason references stopped arriving. A /reel/ link opens Instagram's reels viewer, whose page has no item list for the post, so every such post failed with "Instagram did not say how many items this post has"; every /p/ link worked. The post page is now always opened as /p/. The late-list change above was a wrong first guess for this problem and is kept only as a harmless safety net. Checked on two real reels that had failed. All 434 tests passed (FULL_TEST_OUTPUT_20261225_REEL_LINKS.txt).
