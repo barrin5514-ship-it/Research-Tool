@@ -103,7 +103,7 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
     async connect(){cachedStatus=null;return locked(async()=>{if(!capture||!browserPath)throw problem('BROWSER_UNAVAILABLE','No supported installed browser was found.');if(!await windowOpen())await launch();return {message:'Sign into Instagram yourself in the Research Agent browser. Close that window, then click “I signed in and closed the browser”.'};});},
     async confirm(){cachedStatus=null;return locked(async()=>{if(await windowOpen())throw problem('BROWSER_BUSY','Close the Research Agent sign-in browser first.');await save({...await readMeta(),ownerConfirmed:true});return {message:'Your confirmation was saved. Session access will be tested during capture.'};});},
     // rest: waits until Instagram may be asked again. timed: records how long a step took. Both come from the video queue.
-    async acquire({job,attemptPath,inputPath,signal,rest=async()=>{},timed=(name,fn)=>fn()}){return locked(async()=>{
+    async acquire({job,attemptPath,inputPath,signal,slides=false,rest=async()=>{},timed=(name,fn)=>fn()}){return locked(async()=>{
       const source=new URL(job.url??job.sourceUrl);
       if(source.protocol!=='https:'||!['www.instagram.com','instagram.com'].includes(source.hostname)||source.port||source.username||source.password||!/^\/(p|reels?|tv)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw problem('INVALID_SOURCE','Only individual Instagram videos are supported.');
       source.search='';source.hash='';
@@ -127,6 +127,8 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
         try{page=await timed('pageRead',()=>readPost(source.href));items=page?.itemList?.items||[];}
         catch(error){signal?.throwIfAborted();if(error?.safetyStop)throw warned();if(error?.code==='POST_UNAVAILABLE')throw problem('POST_UNAVAILABLE',error.message);}
         signal?.throwIfAborted();
+        // slides: the caller can take a whole slideshow, so the page that was just read is handed over.
+        if(slides&&items.length&&(items.length>1||items[0].kind!=='video'))throw Object.assign(problem('SLIDESHOW','This post has more than one picture or video.'),{page});
         const video=items.find(item=>item.kind==='video');
         if(items.length&&!video)throw problem('NO_VIDEO','This post has pictures only, so there is no video to analyze.');
         if(video?.url){

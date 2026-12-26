@@ -9,7 +9,8 @@ export function retainedInput(root,id){
   const folder=join(root,id);
   if(!lstatSync(root,{throwIfNoEntry:false})?.isDirectory())return false;
   if(!lstatSync(folder,{throwIfNoEntry:false})?.isDirectory())return false;
-  return ['input.mp4','normalized.webm'].some(name=>{
+  // slides.json: a slideshow that was already downloaded.
+  return ['input.mp4','normalized.webm','slides.json'].some(name=>{
     const file=lstatSync(join(folder,name),{throwIfNoEntry:false});
     return file?.isFile()&&file.size>0&&file.size<=80*1024*1024;
   });

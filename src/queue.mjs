@@ -84,6 +84,8 @@ export class ResearchQueue {
           if (controller.signal.aborted) { this.store.interrupt(job.id,this.now()); return; }
           // Stopped while waiting: back in the queue, not a failure.
           if (error.requeue) { this.store.interrupt(job.id,this.now()); return; }
+          // Cannot run today: back in the queue for a later batch, while the other posts carry on.
+          if (error.setAside) { this.store.interrupt(job.id,this.now()); this.ids.delete(job.id); this.reason=error.message; return; }
           // The free Gemini limit is used up: put this post back and stop. The next run carries on from here.
           if (error.stopBatch) { this.store.interrupt(job.id,this.now()); this.pause(error.message); return; }
           if (error.retryAfterMs) this.pausedUntil = Math.max(this.pausedUntil,this.now()+Math.min(3600000,error.retryAfterMs));

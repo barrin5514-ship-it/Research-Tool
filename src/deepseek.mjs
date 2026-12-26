@@ -59,7 +59,7 @@ export function createDeepSeekResearch({apiKey,approved=false,fetcher=fetch,onUs
   if((job.collections||[]).some(c=>c.trim().toLowerCase()==='shit i want to buy')){const {evidencedProduct}=await import('./wishlist.mjs');result.product=evidencedProduct(raw.product,[input.transcript,input.caption,...input.ocr,videoNotes?.speech,...(videoNotes?.onScreenText||[]),...(videoNotes?.products||[])].join(' '));}
   result.inputWarnings=input.warnings;result.transcript=transcript||videoNotes?.speech||null;result.visualFindings=videoNotes?.onScreen||[];result.usage=usage;
   result.provenance.provider='deepseek';result.researchStatus='requires_verification';
-  result.limitations=[videoNotes?'Gemini watched the video; DeepSeek sorted the post from that description.':silent?'Frame-based analysis of sampled images; only visible moves are described.':'Text-only analysis of transcript and OCR; no images sent.','Claims and cost estimates require independent verification.'];
+  result.limitations=[videoNotes?(videoNotes.backup?'A vision model on this computer looked at pictures from the post, because Gemini was not available':'Gemini watched the video')+'; DeepSeek sorted the post from that description.':silent?'Frame-based analysis of sampled images; only visible moves are described.':'Text-only analysis of transcript and OCR; no images sent.','Claims and cost estimates require independent verification.'];
   if(videoNotes)result.provenance.videoModel=videoNotes.model||'gemini';
   // Apply plans are made only when the owner presses "Apply this" (project-apply.mjs), so the summary is ready straight away.
   return result;

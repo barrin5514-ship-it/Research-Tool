@@ -22,7 +22,7 @@ export function createWindowsExtraction({run=execute,whisper=run===execute&&exis
       return transcript;
     };
     const pictures=async()=>{
-      const sample=frames.slice(0,6);
+      const sample=frames.slice(0,30);
       let items;
       try{items=(await extract('ocr',sample.map(frame=>frame.path),signal)).items;}catch{signal?.throwIfAborted();}
       if(!Array.isArray(items)||items.length!==sample.length){warnings.push('Windows OCR was unavailable or failed.');return [];}

@@ -34,6 +34,8 @@ import {DRAFT_PROFILES} from './project-drafts.mjs';
 import {enrichPosts} from './post-enrichment.mjs';
 import {createStaticResolver} from './static-files.mjs';
 import {createVideoWatcher,geminiModels} from './gemini-video.mjs';
+import {createBackupWatcher} from './local-model.mjs';
+import {acquireReference} from './reference-acquisition.mjs';
 import {createInstagramPace,INSTAGRAM_GAP_MS} from './instagram-pace.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -251,7 +253,7 @@ export async function start() {
     const nativeExtractionEnabled = process.platform === 'win32' && process.env.RESEARCH_WINDOWS_EXTRACTION !== '0';
     const nativeExtract = nativeExtractionEnabled ? createWindowsExtraction() : undefined;
     await cleanupStaleAttempts(join(data,'scratch'));
-    store = new LibraryStore(join(data,'library.sqlite')); store.recover();
+    store = new LibraryStore(process.env.RESEARCH_LIBRARY_FILE||join(data,'library.sqlite')); store.recover();
     const processPost=(job,signal,gate)=>{
       if(store.isExcluded(store.get(job.id))){
         return Promise.resolve({status:'skipped',result:{...(job.result||{}),
@@ -263,6 +265,12 @@ export async function start() {
         stopped:()=>Boolean(batches?.current?.stopped),onTimings:times=>store.addStepTimes(job.id,times),
         analyze:parallel?input=>batches.localAnalysis(input,analyze,process.env.RESEARCH_LOCAL_MODEL):analyze,
         ...(batches?.gemini?{watchVideo:input=>batches.watchVideo(input)}:{}),
+        ...(batches?.backup?{describeVideo:input=>batches.describeVideo(input)}:{}),
+        // Slideshows and photo posts use the same checked download as the Personafy hand-off.
+        acquirePost:async({job,directory,page})=>{
+          const got=await acquireReference(job,{directory,browser:page?{...browserSession,referenceMetadata:async()=>page}:browserSession});
+          return {items:got.files.map(f=>({path:f.path,position:f.position,kind:got.kinds?.[f.position]})),reason:got.reason,page:got.meta};
+        },
         acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)
       });
     };
@@ -284,9 +292,11 @@ export async function start() {
     // Gemini is read the same private way. It stays off without a key, and when the offline launcher blocks the internet.
     let settings={};try{settings=(await import('node:util')).parseEnv(await readFile(join(ROOT,'.env'),'utf8'));}catch{}
     const geminiKey=(process.env.GEMINI_API_KEY||settings.GEMINI_API_KEY||'').trim(),offline=Boolean(globalThis[Symbol.for('research-tool.approved-text-request')]);
-    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,...geminiModels(settings,process.env),store}):null;
+    // A vision model on this computer takes over when Gemini cannot help. RESEARCH_VIDEO_BACKUP=0 switches it off.
+    const backup=process.platform==='win32'&&process.env.RESEARCH_VIDEO_BACKUP!=='0'?createBackupWatcher():null;
+    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,...geminiModels(settings,process.env),store,backup:Boolean(backup)}):null;
     if(!geminiKey)console.log('Gemini video analysis is off: add GEMINI_API_KEY to the .env file in the Research Agent folder, then restart.');
-    batches=new BatchController({gemini,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
+    batches=new BatchController({gemini,backup,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const combinations=new ProjectCombinations({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const balanceTracker=createBalanceTracker({apiKey:deepseekKey,file:join(data,'deepseek-balance.json')});

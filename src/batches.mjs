@@ -8,7 +8,7 @@ import {INPUT_LIMITS} from '../public/input-limits.mjs';
 import {createDeepSeekResearch,estimateResearchRequest} from './deepseek.mjs';
 import {callLimit,planFor,validatePlan,splitAnalyzer} from './split-analysis.mjs';
 import {analysisFingerprint,reusableResult} from './ready-analysis.mjs';
-const GEMINI_NOTE=' Gemini watches each video first (free tier): Google receives the video file, and DeepSeek also gets its description.';
+const GEMINI_NOTE=' Gemini looks at each post first (free tier): Google receives the video file, or the pictures of a slideshow, and DeepSeek also gets its description.';
 export class BatchController{
  // Use the same frozen selection for the preview and the confirmed run.
  selection(options){
@@ -43,8 +43,16 @@ export class BatchController{
    return this.gemini(input);
  }
 
+ // The backup for Gemini runs on this computer, for the same posts: those the owner approved for DeepSeek.
+ async describeVideo(input){
+   const batch=this.current,id=input.job.id;
+   if(!this.backup||!batch?.budget.active||batch.stopped||this.store.isExcluded(this.store.get(id)))return;
+   if(!(this.local?batch.paid:batch.budget.videos).some(v=>v.id===id))return;
+   return this.backup(input);
+ }
+
  // Local analysis uses the same queue without authorizing any paid requests.
- constructor({store,queue,dataRoot,apiKey,gemini=null,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,gemini,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
+ constructor({store,queue,dataRoot,apiKey,gemini=null,backup=null,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,gemini,backup,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
  // shownUpload: the owner already confirmed one post after a preview that named Google.
  async start(options={},shownUpload=false){
   const {size=10,collection='All',id}=options;
@@ -103,7 +111,7 @@ export class BatchController{
     this.preview={token:plan.token,fingerprint:plan.fingerprint,expires:plan.expires};
     const titles=plan.paid.map(v=>v.title||v.id);
     return {count:videos.length,token:plan.token,estimatedUSD:plan.paid.length*callLimit,paidTitles:titles,
-      note:titles.length?'DeepSeek receives the source URL, caption, transcript, on-screen text and research override for the listed posts. No media or project history. One call per listed post, up to $0.01 each.'+(this.gemini?' Gemini watches each listed video first (free tier): Google receives the video file, and DeepSeek also gets its description, the post collections and your project names and descriptions.':''):'Uses the local model on this computer. No paid API calls.'};
+      note:titles.length?'DeepSeek receives the source URL, caption, transcript, on-screen text and research override for the listed posts. No media or project history. One call per listed post, up to $0.01 each.'+(this.gemini?' Gemini looks at each listed post first (free tier): Google receives the video file, or the pictures of a slideshow, and DeepSeek also gets its description, the post collections and your project names and descriptions.':''):'Uses the local model on this computer. No paid API calls.'};
   }
   if(options.failedOnly||options.split||options.force||options.resort)throw Error('These controls require local mode.');
   const projects=this.store.activeProjects(),projectContext=Object.fromEntries(projects.map(p=>[p.name,p.description]));const perVideo=estimateResearchRequest({job:videos[0],transcript:'x'.repeat(INPUT_LIMITS.transcriptCharacters),ocr:Array.from({length:INPUT_LIMITS.ocrSnippets},()=>({text:'x'.repeat(INPUT_LIMITS.ocrSnippetCharacters)})),projectContext});const estimatedUSD=perVideo*videos.length;

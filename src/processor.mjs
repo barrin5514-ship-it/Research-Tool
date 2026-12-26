@@ -8,6 +8,8 @@ import path from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
 // Checked loader for the capture files borrowed from the Personafy folder.
 import {loadPersonafyModule} from './personafy-capture.mjs';
+import {SLIDES_FILE,readSlides,saveSlides,spread} from './slideshow.mjs';
+import {LOCAL_VIDEO_FRAMES} from './local-video.mjs';
 import {normalizeAnswers,normalizeRecipe} from '../public/answer-format.mjs';
 
 const WORKSPACE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -364,6 +366,10 @@ export async function processVideo(job, {
   fixturePath,
   analyze,
   watchVideo,
+  // The backup for Gemini: a vision model on this computer that writes the same kind of description.
+  describeVideo,
+  // Downloads every picture and video of a slideshow or photo post.
+  acquirePost,
   extract,
   nativeExtract,
   acquireFallback,
@@ -413,6 +419,8 @@ export async function processVideo(job, {
     if (caption) { job.title = caption; result.caption = caption; result.title = caption.slice(0, 200); }
     else if (username) result.title = 'Instagram post from @' + username;
   };
+  // The items of a slideshow or photo post; null for an ordinary video.
+  let slides = null;
   const savePage = () => writeFile(path.join(attempt, PAGE_FILE), JSON.stringify({ read: metadataRead, caption: pageCaption, username: pageUsername, thumbnail: coverSaved ? result.thumbnail : null })).catch(() => {});
   async function reusePage() {
     try {
@@ -428,7 +436,18 @@ export async function processVideo(job, {
     let input = path.join(attempt, 'input.mp4');
     let bytes;
     // A failed attempt leaves its input in retained-media. Reuse it instead of downloading again.
-    if (!fixturePath) {
+    const kept = fixturePath ? null : await readSlides(retainedDir);
+    if (kept) {
+      try {
+        for (const slide of kept) await copyFile(path.join(retainedDir, slide.name), path.join(attempt, slide.name), constants.COPYFILE_EXCL);
+        await copyFile(path.join(retainedDir, SLIDES_FILE), path.join(attempt, SLIDES_FILE));
+        slides = kept;
+        bytes = await directoryBytes(attempt);
+        result.extraction.mode = 'retained';
+        await reusePage();
+      } catch { slides = null; bytes = undefined; }
+    }
+    if (!fixturePath && !slides) {
       for (const name of ['input.mp4', 'normalized.webm']) {
         const candidate = path.join(retainedDir, name);
         try {
@@ -454,20 +473,49 @@ export async function processVideo(job, {
       // Never silently turn a fast local job into an unpaced external request.
       if(ready)fail('ACQUISITION_REQUIRED','The saved file changed. Retry through the download queue.');
       let downloaded;
+      // Fetches the whole post when it is not one single video. page: already read, so it is not opened again.
+      const wholePost = async (page) => {
+        if (!page) await rest();
+        let post;
+        try { post = await timed('download', () => acquirePost({ job, directory: attempt, page, signal: attemptSignal })); }
+        catch (error) {
+          interruption(attemptSignal);
+          if (error.safetyStop) throw new ProcessingError('INSTAGRAM_LOGIN_REQUIRED', 'Instagram asked for a sign-in or security check. Check the Research Agent browser before trying again.', { stopBatch: true });
+          throw new ProcessingError(error.code || 'SLIDESHOW_FAILED', String(error.message || 'The pictures could not be downloaded.').slice(0, 300));
+        } finally { pace.after(); }
+        const saved = await saveSlides({ folder: attempt, items: post.items, ffmpeg: (args) => command(ffmpeg, args, attemptSignal) });
+        if (!saved.slides.length) fail('SLIDESHOW_FAILED', post.reason || 'None of the pictures in this post could be downloaded.');
+        slides = saved.slides;
+        result.extraction.mode = 'slideshow';
+        if (post.reason) result.extraction.warnings.push(post.reason);
+        if (saved.problems.length) result.extraction.warnings.push('Not read: item ' + saved.problems.join(', ') + '.');
+        return { bytes: await directoryBytes(attempt), page: post.page };
+      };
       await rest();
       try { downloaded = await timed('download', () => download(job, input, { cobaltUrl, fetcher,publicFetcher }, attemptSignal)); pace.after(); }
       catch(error) {
         pace.after();
         interruption(attemptSignal);
-        if(!acquireFallback || !['COBALT_UNAVAILABLE','COBALT_REJECTED','COBALT_HTTP','TUNNEL_REQUIRED'].includes(error.code))throw error;
+        // One single picture is not a video either.
+        if(acquirePost && (error.code==='NOT_VIDEO'||error.cause?.code==='NOT_VIDEO')){await rm(input,{force:true});downloaded=await wholePost();}
+        else if(!acquireFallback || !['COBALT_UNAVAILABLE','COBALT_REJECTED','COBALT_HTTP','TUNNEL_REQUIRED'].includes(error.code))throw error;
+        else{
         await rm(input,{force:true});
         await rest();
         // Inside the fallback there can be more than one request, so it gets the same pause and the same step timer.
-        try { downloaded=await timed('download',()=>acquireFallback({job,attemptPath:attempt,inputPath:input,signal:attemptSignal,timed,rest:async()=>{pace.after();await rest();}}));pace.after(); }
-        catch(fallbackError){pace.after();interruption(attemptSignal);throw new ProcessingError(fallbackError.code||'BROWSER_CAPTURE_FAILED',fallbackError.message,{retryable:false});}
+        try { downloaded=await timed('download',()=>acquireFallback({job,attemptPath:attempt,inputPath:input,signal:attemptSignal,timed,slides:Boolean(acquirePost),rest:async()=>{pace.after();await rest();}}));pace.after(); }
+        catch(fallbackError){pace.after();interruption(attemptSignal);
+          if(fallbackError.code==='SLIDESHOW'&&acquirePost)downloaded=await wholePost(fallbackError.page);
+          // Today's downloads are used up: this post waits for tomorrow instead of counting as failed.
+          else if(fallbackError.code==='CAPTURE_DAILY_LIMIT')throw Object.assign(new ProcessingError(fallbackError.code,'Some posts were put back in the queue: the tool allows itself 40 backup downloads a day, to be gentle with Instagram. They can run tomorrow.'),{setAside:true});
+          else throw new ProcessingError(fallbackError.code||'BROWSER_CAPTURE_FAILED',fallbackError.message,{retryable:false});}
+        if(!slides){
         result.extraction.mode=downloaded.method;
         result.extraction.warnings.push('Cobalt failed; an alternative acquisition method was used. Browser recordings reproduce playback and are not original downloads.');
+        }
+        }
       }
+      if (downloaded.skipped && acquirePost) downloaded = await wholePost();
       if (downloaded.skipped) {
         result.extraction.analysisStatus = 'skipped';
         result.extraction.reason = downloaded.skipped;
@@ -500,10 +548,26 @@ export async function processVideo(job, {
     await timed('waiting',()=>analysisTurn());
     interruption(signal);
     const prepareBegan = performance.now();
-    attemptSignal = signals(signal, watchVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
+    attemptSignal = signals(signal, watchVideo || describeVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
     // MediaRecorder's streaming WebM often has no duration header. Remux it
     // locally (without re-encoding) before the ordinary bounded media probe.
     // A recording kept from an earlier attempt needs the same repair (25 Dec 2026).
+    const frames = [];
+    let duration = 0;
+    if (slides) {
+      const parts = slides.map((slide) => ({ ...slide, path: path.join(attempt, slide.name) }));
+      slides = parts;
+      for (const slide of parts) {
+        const label = `Item ${slide.position} of ${parts.length}`;
+        if (slide.kind === 'image') { frames.push({ path: slide.path, timeSeconds: slide.position, label }); continue; }
+        const info = JSON.parse(await command(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', slide.path], attemptSignal));
+        slide.seconds = Math.min(MAX_SECONDS, Number(info.format?.duration) || 0);
+        slide.hasAudio = Boolean(info.streams?.some((stream) => stream.codec_type === 'audio'));
+        duration += slide.seconds;
+        frames.push(...(await sampleFrames(slide.path, slide.seconds, 3, `slide-${slide.position}-frame`)).map((frame) => ({ ...frame, timeSeconds: slide.position, label: label + ' (video)' })));
+      }
+      result.extraction = { ...result.extraction, downloadedBytes: bytes, durationSeconds: duration, slides: parts.length, hasAudio: parts.some((slide) => slide.hasAudio) };
+    } else {
     if(result.extraction.mode.startsWith('browser_recording')||(result.extraction.mode==='retained'&&await isWebm(input))){
       const normalized=path.join(attempt,'normalized.webm');
       await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file','-format_whitelist','matroska,webm','-i',input,'-map','0:v:0','-map','0:a?','-c','copy','-f','webm','-y',normalized],attemptSignal);
@@ -517,7 +581,7 @@ export async function processVideo(job, {
     let probe;
     try { probe = JSON.parse(rawProbe); } catch { fail('PROBE_FAILED', 'Local media metadata could not be parsed.'); }
     const video = probe.streams?.find((stream) => stream.codec_type === 'video');
-    const duration = Number(probe.format?.duration);
+    duration = Number(probe.format?.duration);
     if (!video || !Number.isFinite(duration) || duration <= 0) fail('INVALID_MEDIA', 'The file has no video stream with a usable duration.');
     if (!(video.width > 0 && video.height > 0) || video.width * video.height > 3840 * 2160) {
       fail('DIMENSION_LIMIT', 'The video exceeds the supported 4K pixel budget.');
@@ -532,24 +596,30 @@ export async function processVideo(job, {
       result.extraction.reason = `Clip duration exceeds the ${MAX_SECONDS}-second POC limit.`;
       return { status: 'skipped', result };
     }
-    const frames = [];
-    const frameCount = Math.min(MAX_FRAMES, Math.max(1, Math.ceil(duration)));
+    frames.push(...await sampleFrames(input, duration, MAX_FRAMES, 'frame'));
+    }
+    // Takes pictures spread evenly through a video.
+    async function sampleFrames(source, length, most, prefix) {
+    const taken = [];
+    const frameCount = Math.min(most, Math.max(1, Math.ceil(length)));
     for (let index = 0; index < frameCount; index += 1) {
-      const timeSeconds = Number(((index + 0.5) * duration / frameCount).toFixed(3));
-      const framePath = path.join(attempt, `frame-${index + 1}.jpg`);
+      const timeSeconds = Number(((index + 0.5) * length / frameCount).toFixed(3));
+      const framePath = path.join(attempt, `${prefix}-${index + 1}.jpg`);
       await command(ffmpeg, [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
-        '-ss', String(timeSeconds), '-i', input, '-an', '-sn', '-dn', '-frames:v', '1',
+        '-ss', String(timeSeconds), '-i', source, '-an', '-sn', '-dn', '-frames:v', '1',
         '-vf', "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease", '-q:v', '4', '-y', framePath,
       ], attemptSignal);
       const frameStat = await stat(framePath).catch(() => null);
       if (!frameStat?.size || frameStat.size > 2 * 1024 * 1024) fail('FRAME_FAILED', 'A bounded video frame could not be extracted.');
-      frames.push({ path: framePath, timeSeconds });
+      taken.push({ path: framePath, timeSeconds });
+    }
+    return taken;
     }
     result.extraction.framesExtracted = frames.length;
     if(thumbnailRoot&&!coverSaved&&!fixturePath){
       try{
-        const frame=await pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal:attemptSignal});
+        const frame=await pickThumbnailFrame({input:slides?null:input,attempt,frames,duration,ffmpeg,signal:attemptSignal});
         if(frame)result.thumbnail=await retainFrameThumbnail({thumbnailRoot,attempt,framePath:frame,id:job.id,ffmpeg,signal:attemptSignal});
       }catch{interruption(attemptSignal);result.extraction.warnings.push('A usable thumbnail could not be saved; No preview is shown.');}
     }
@@ -559,13 +629,14 @@ export async function processVideo(job, {
     let videoNotes;
     if (analyze && watchVideo) {
       try {
-        const watched = await timed('gemini', () => watchVideo({ job, inputPath: input, durationSeconds: duration, signal: attemptSignal }));
+        const watched = await timed('gemini', () => watchVideo({ job, inputPath: input, ...(slides ? { items: slides } : {}), durationSeconds: duration, signal: attemptSignal }));
         videoNotes = watched?.notes;
         if (watched?.warning) result.extraction.warnings.push(watched.warning);
       } catch (error) {
         interruption(attemptSignal);
-        if (error.code?.startsWith?.('GEMINI_')) throw new ProcessingError(error.code, error.message + ' The batch stopped here. Start another batch later to carry on.', { stopBatch: true });
-        result.extraction.warnings.push('Gemini could not watch this video, so the older method was used.');
+        // Without a backup the batch stops here. With one, the post is still finished today.
+        if (error.code?.startsWith?.('GEMINI_') && !describeVideo) throw new ProcessingError(error.code, error.message + ' The batch stopped here. Start another batch later to carry on.', { stopBatch: true });
+        result.extraction.warnings.push(describeVideo ? 'Gemini was not available, so the backup on this computer is used. ' + (error.code?.startsWith?.('GEMINI_') ? error.message : '') : 'Gemini could not watch this video, so the older method was used.');
       }
       interruption(attemptSignal);
       if (videoNotes) result.videoNotes = videoNotes;
@@ -575,33 +646,44 @@ export async function processVideo(job, {
     if (!needSpeech) { result.transcript = videoNotes.speech; result.extraction.transcriptionStatus = 'extracted'; }
     if (!needText) result.ocr = videoNotes.onScreenText.map((text) => ({ text }));
     let audioPath;
+    const audioPaths = [];
+    // One sound track for a video; for a slideshow, one for each of its first three videos with sound.
+    const sounds = slides ? slides.filter((slide) => slide.hasAudio).slice(0, 3).map((slide) => slide.path) : [input];
     if (needSpeech && result.extraction.hasAudio && (analyze || nativeExtract)) {
-      audioPath = path.join(attempt, 'audio.wav');
       try {
+        for (const [index, source] of sounds.entries()) {
+        audioPath = path.join(attempt, index ? `audio-${index + 1}.wav` : 'audio.wav');
         await command(ffmpeg, [
           '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
-          '-i', input, '-t', String(MAX_SECONDS), '-vn', '-sn', '-dn', '-ac', '1', '-ar', '16000',
+          '-i', source, '-t', String(MAX_SECONDS), '-vn', '-sn', '-dn', '-ac', '1', '-ar', '16000',
           '-c:a', 'pcm_s16le', '-fs', String(6 * 1024 * 1024), '-y', audioPath,
         ], attemptSignal);
         const audio = await stat(audioPath);
         if (!audio.size || audio.size > 6 * 1024 * 1024) fail('AUDIO_LIMIT', 'The audio extraction exceeded its limit.');
         result.extraction.audioExtracted = true;
+        audioPaths.push(audioPath);
+        }
       } catch (error) {
         interruption(attemptSignal);
-        audioPath = undefined;
         result.extraction.warnings.push('Audio extraction failed; visual evidence remains available.');
       }
     }
+    audioPath = audioPaths[0];
     if (needSpeech && !nativeExtract && !extract) result.extraction.warnings.push('No local speech-to-text backend is configured; a transcript has not been generated.');
     if (nativeExtract && (needSpeech || needText)) {
       const evidence=await nativeExtract({audioPath,frames:needText?frames:[],signal:attemptSignal});
+      for(const extra of audioPaths.slice(1)){
+        const more=await nativeExtract({audioPath:extra,frames:[],signal:attemptSignal});
+        evidence.transcript=[evidence.transcript,more.transcript].filter(Boolean).join('\n')||null;
+        evidence.timings={...evidence.timings,whisper:(evidence.timings?.whisper||0)+(more.timings?.whisper||0)};
+      }
       interruption(attemptSignal);
       Object.assign(timings,evidence.timings);
       if(needSpeech){result.transcript=evidence.transcript;result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';}
       if(needText)result.ocr=evidence.ocr;
       result.extraction.warnings.push(...evidence.warnings);
     }
-    if (extract && (needSpeech || needText)) {
+    if (extract && !slides && (needSpeech || needText)) {
       try {
         const evidence=await extract({inputPath:input,attemptPath:attempt,signal:attemptSignal});
         if(needSpeech){result.transcript=evidence.transcript;result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';}
@@ -610,9 +692,44 @@ export async function processVideo(job, {
       } catch { interruption(attemptSignal);result.extraction.warnings.push('Analyzer extraction failed; retry after checking its local dependencies.'); }
     }
     if (!analyze) return { status: 'needs_analysis', result };
+    // The backup video watcher. DeepSeek must never have to guess a video from a few loose words.
+    if (describeVideo && !videoNotes) {
+      try {
+        videoNotes = await timed('backup', async () => {
+          const pictures = spread(slides ? frames : await sampleFrames(input, duration, LOCAL_VIDEO_FRAMES, 'backup'), LOCAL_VIDEO_FRAMES);
+          return describeVideo({ job, transcript: result.transcript, ocr: result.ocr, signal: attemptSignal, frames: slides ? await smaller(pictures) : pictures });
+        });
+      } catch (error) {
+        interruption(attemptSignal);
+        if (stopped()) throw Object.assign(Error('The run was stopped before this video was analyzed.'), { requeue: true });
+        // The graphics card is busy: put the post back and stop, instead of saving a poor answer.
+        if (error.unavailable) throw new ProcessingError('BACKUP_UNAVAILABLE', 'Gemini is not available now, and neither is the backup. ' + error.message + ' The batch stopped here; nothing was lost.', { stopBatch: true });
+        result.extraction.warnings.push('The backup could not describe this post either.');
+        result.analysisFailure = 'Gemini and the backup on this computer both could not describe this post. The file was kept, so Try again needs no new download.';
+        return { status: 'failed', result };
+      }
+      interruption(attemptSignal);
+      if (videoNotes) {
+        result.videoNotes = videoNotes;
+        // "(upbeat music)" is not speech, so the cleaned words are kept.
+        result.transcript = videoNotes.speech || null;
+      }
+    }
+    // The backup model gets smaller copies of the pictures; their small text was already read by the text reader.
+    async function smaller(pictures) {
+      const copies = [];
+      for (const [index, picture] of pictures.entries()) {
+        const copy = path.join(attempt, `backup-${index + 1}.jpg`);
+        await command(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', picture.path, '-frames:v', '1', '-vf', "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease", '-q:v', '4', '-y', copy], attemptSignal);
+        copies.push({ ...picture, path: copy });
+      }
+      return copies;
+    }
     let analyzed;
+    // The free local analysis reads at most six pictures, and small ones.
+    const shown = slides && !videoNotes ? await smaller(spread(frames, 6)) : frames;
     try {
-      analyzed = await timed('summary', () => abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath), ...(videoNotes ? { videoNotes } : {}) }), attemptSignal));
+      analyzed = await timed('summary', () => abortable(analyze({ job, frames: shown, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath), ...(videoNotes ? { videoNotes } : {}) }), attemptSignal));
     } catch (error) {
       interruption(attemptSignal);
       if (stopped()) throw Object.assign(Error('The run was stopped before this video was analyzed.'), { requeue: true });
@@ -707,6 +824,8 @@ async function nearlyBlack(path,ffmpeg,signal){
 async function pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal}){
   const target=Math.min(2,Math.max(0.2,duration/2));
   const candidate=path.join(attempt,'thumbnail-source.jpg');
+  // input is empty for a slideshow: its first picture that is not black is used.
+  if(!input){for(const frame of frames)if(!(await nearlyBlack(frame.path,ffmpeg,signal)))return frame.path;return null;}
   try{
     await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-ss',String(target.toFixed(3)),'-i',input,'-an','-sn','-dn','-frames:v','1','-vf',"scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease",'-q:v','4','-y',candidate],signal);
     if(!(await nearlyBlack(candidate,ffmpeg,signal)))return candidate;
