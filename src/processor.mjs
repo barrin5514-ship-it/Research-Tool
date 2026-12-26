@@ -20,6 +20,7 @@ const WATCH_MS = 900_000;
 const RESERVED = new Set(['.git', '.agents', '.codex', '.aws']);
 const OWNER_TAG = 'research-agent-video-attempt-v1';
 const OWNER_FILE = '.research-agent-owner.json';
+const PAGE_FILE = 'post-page.json';
 
 export class ProcessingError extends Error {
   constructor(code, message, { retryable = false, retryAfterMs, cause, stopBatch = false } = {}) {
@@ -369,13 +370,33 @@ export async function processVideo(job, {
   readMetadata,
   ready=false,
   acquired=()=>{},
+  // The pause between Instagram requests, the single analysis place, and how long this post waited to start. The server supplies them.
+  pace={before:async()=>{},after(){}},
+  analysisTurn=async()=>{},
+  waitedMs=0,
+  onTimings=()=>{},
+  // Told whether the owner pressed Stop, so a stopped post goes back in the queue instead of counting as failed.
+  stopped=()=>false,
+  // Also delete the kept copy after a successful analysis (off for the local AI, whose kept files belong to the saved library).
+  cleanReady=false,
 } = {}) {
   interruption(signal);
+  // How long each step took, in milliseconds. A step inside another step is counted once, under its own name.
+  const timings = waitedMs ? { waiting: Math.round(waitedMs) } : {};
+  let inner = 0;
+  const timed = async (name, fn) => {
+    const began = performance.now(), outer = inner;
+    inner = 0;
+    try { return await fn(); }
+    finally { const total = performance.now() - began; timings[name] = Math.round((timings[name] || 0) + total - inner); inner = outer + total; }
+  };
   const root = await safeWorkspacePath(scratchRoot, { create: true });
   const attempt = await mkdtemp(path.join(root, 'video-attempt-'));
   const owner = { tag: OWNER_TAG, pid: process.pid, token: randomUUID(), createdAt: new Date().toISOString() };
   const result = baseResult(job, Boolean(fixturePath));
-  const attemptSignal = signals(signal, watchVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
+  // The download and the analysis each have their own time limit; waiting for a turn uses up neither.
+  let attemptSignal = signals(signal, ATTEMPT_MS + 120_000);
+  const rest = () => timed('waiting', () => pace.before(attemptSignal));
   // A Personafy reference post is media for its library; this cleaner must never delete it.
   const referenceJob = (job.collections || []).some((name) => String(name).trim().toLowerCase() === 'reference');
   const retainedRoot = await safeWorkspacePath(path.join(path.dirname(root), 'retained-media'), { create: true });
@@ -385,6 +406,23 @@ export async function processVideo(job, {
   let pageUsername = '';
   let metadataRead = false;
   let coverSaved = false;
+  // What the post page said is kept beside the video, so a post that was stopped or retried keeps its caption without opening the page again.
+  let toolDownload = false;
+  const usePage = (caption, username) => {
+    metadataRead = true; pageCaption = caption; pageUsername = username;
+    if (caption) { job.title = caption; result.caption = caption; result.title = caption.slice(0, 200); }
+    else if (username) result.title = 'Instagram post from @' + username;
+  };
+  const savePage = () => writeFile(path.join(attempt, PAGE_FILE), JSON.stringify({ read: metadataRead, caption: pageCaption, username: pageUsername, thumbnail: coverSaved ? result.thumbnail : null })).catch(() => {});
+  async function reusePage() {
+    try {
+      const page = JSON.parse(await readFile(path.join(retainedDir, PAGE_FILE), 'utf8'));
+      toolDownload = true;
+      if (page.read) usePage(String(page.caption || ''), String(page.username || ''));
+      if (page.thumbnail) { result.thumbnail = page.thumbnail; coverSaved = true; }
+      await savePage();
+    } catch { /* kept by an earlier version, without page details */ }
+  }
   try {
     await writeFile(path.join(attempt, OWNER_FILE), JSON.stringify(owner), { flag: 'wx' });
     let input = path.join(attempt, 'input.mp4');
@@ -399,6 +437,7 @@ export async function processVideo(job, {
             await copyFile(candidate, input, constants.COPYFILE_EXCL);
             bytes = info.size;
             result.extraction.mode = 'retained';
+            await reusePage();
             result.extraction.warnings.push('Reused the video kept from the last failed attempt. No new download was needed.');
             break;
           }
@@ -415,13 +454,17 @@ export async function processVideo(job, {
       // Never silently turn a fast local job into an unpaced external request.
       if(ready)fail('ACQUISITION_REQUIRED','The saved file changed. Retry through the download queue.');
       let downloaded;
-      try { downloaded = await download(job, input, { cobaltUrl, fetcher,publicFetcher }, attemptSignal); }
+      await rest();
+      try { downloaded = await timed('download', () => download(job, input, { cobaltUrl, fetcher,publicFetcher }, attemptSignal)); pace.after(); }
       catch(error) {
+        pace.after();
         interruption(attemptSignal);
         if(!acquireFallback || !['COBALT_UNAVAILABLE','COBALT_REJECTED','COBALT_HTTP','TUNNEL_REQUIRED'].includes(error.code))throw error;
         await rm(input,{force:true});
-        try { downloaded=await acquireFallback({job,attemptPath:attempt,inputPath:input,signal:attemptSignal}); }
-        catch(fallbackError){interruption(attemptSignal);throw new ProcessingError(fallbackError.code||'BROWSER_CAPTURE_FAILED',fallbackError.message,{retryable:false});}
+        await rest();
+        // Inside the fallback there can be more than one request, so it gets the same pause and the same step timer.
+        try { downloaded=await timed('download',()=>acquireFallback({job,attemptPath:attempt,inputPath:input,signal:attemptSignal,timed,rest:async()=>{pace.after();await rest();}}));pace.after(); }
+        catch(fallbackError){pace.after();interruption(attemptSignal);throw new ProcessingError(fallbackError.code||'BROWSER_CAPTURE_FAILED',fallbackError.message,{retryable:false});}
         result.extraction.mode=downloaded.method;
         result.extraction.warnings.push('Cobalt failed; an alternative acquisition method was used. Browser recordings reproduce playback and are not original downloads.');
       }
@@ -436,12 +479,10 @@ export async function processVideo(job, {
       // The cover image is saved now; a non-black ~2-second frame is only the fallback.
       if(readMetadata && !fixturePath){
         try{
-          const metadata=await readMetadata(job.url ?? job.sourceUrl);
-          metadataRead=true;
-          pageCaption=captionText(metadata?.caption||'');
-          pageUsername=usernameFromMeta(metadata,metadata?.caption||'');
-          if(pageCaption){job.title=pageCaption;result.caption=pageCaption;result.title=pageCaption.slice(0,200);}
-          else if(pageUsername){result.title='Instagram post from @'+pageUsername;}
+          // When the download already read the page, it is not opened a second time.
+          let metadata=downloaded.page;
+          if(!metadata){await rest();try{metadata=await timed('pageRead',()=>readMetadata(job.url ?? job.sourceUrl));}finally{pace.after();}}
+          usePage(captionText(metadata?.caption||''),usernameFromMeta(metadata,metadata?.caption||''));
           if(metadata?.thumbnailBase64 && thumbnailRoot){
             try{result.thumbnail=await saveThumbnail(thumbnailRoot,job.id,Buffer.from(metadata.thumbnailBase64,'base64'));coverSaved=true;}catch{}
           }
@@ -452,7 +493,14 @@ export async function processVideo(job, {
         }
       }
     }
+    if(!fixturePath&&result.extraction.mode!=='retained')await savePage();
+    // The next video may start downloading now. This one waits until the video before it has been analyzed.
     acquired();
+    interruption(attemptSignal);
+    await timed('waiting',()=>analysisTurn());
+    interruption(signal);
+    const prepareBegan = performance.now();
+    attemptSignal = signals(signal, watchVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
     // MediaRecorder's streaming WebM often has no duration header. Remux it
     // locally (without re-encoding) before the ordinary bounded media probe.
     // A recording kept from an earlier attempt needs the same repair (25 Dec 2026).
@@ -506,8 +554,28 @@ export async function processVideo(job, {
       }catch{interruption(attemptSignal);result.extraction.warnings.push('A usable thumbnail could not be saved; No preview is shown.');}
     }
 
+    timings.prepare = Math.round(performance.now() - prepareBegan);
+    // Gemini watches the real file first. If it cannot, the reason is noted and the older method below still runs.
+    let videoNotes;
+    if (analyze && watchVideo) {
+      try {
+        const watched = await timed('gemini', () => watchVideo({ job, inputPath: input, durationSeconds: duration, signal: attemptSignal }));
+        videoNotes = watched?.notes;
+        if (watched?.warning) result.extraction.warnings.push(watched.warning);
+      } catch (error) {
+        interruption(attemptSignal);
+        if (error.code?.startsWith?.('GEMINI_')) throw new ProcessingError(error.code, error.message + ' The batch stopped here. Start another batch later to carry on.', { stopBatch: true });
+        result.extraction.warnings.push('Gemini could not watch this video, so the older method was used.');
+      }
+      interruption(attemptSignal);
+      if (videoNotes) result.videoNotes = videoNotes;
+    }
+    // Whisper and OCR are the backup: each runs only when Gemini gave no speech or no on-screen text.
+    const needSpeech = !videoNotes?.speech?.trim(), needText = !videoNotes?.onScreenText?.length;
+    if (!needSpeech) { result.transcript = videoNotes.speech; result.extraction.transcriptionStatus = 'extracted'; }
+    if (!needText) result.ocr = videoNotes.onScreenText.map((text) => ({ text }));
     let audioPath;
-    if (result.extraction.hasAudio && (analyze || nativeExtract)) {
+    if (needSpeech && result.extraction.hasAudio && (analyze || nativeExtract)) {
       audioPath = path.join(attempt, 'audio.wav');
       try {
         await command(ffmpeg, [
@@ -524,45 +592,30 @@ export async function processVideo(job, {
         result.extraction.warnings.push('Audio extraction failed; visual evidence remains available.');
       }
     }
-    if (!nativeExtract && !extract) result.extraction.warnings.push('No local speech-to-text backend is configured; a transcript has not been generated.');
-    if (nativeExtract) {
-      const evidence=await nativeExtract({audioPath,frames,signal:attemptSignal});
+    if (needSpeech && !nativeExtract && !extract) result.extraction.warnings.push('No local speech-to-text backend is configured; a transcript has not been generated.');
+    if (nativeExtract && (needSpeech || needText)) {
+      const evidence=await nativeExtract({audioPath,frames:needText?frames:[],signal:attemptSignal});
       interruption(attemptSignal);
-      result.transcript=evidence.transcript;
-      result.ocr=evidence.ocr;
-      result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';
+      Object.assign(timings,evidence.timings);
+      if(needSpeech){result.transcript=evidence.transcript;result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';}
+      if(needText)result.ocr=evidence.ocr;
       result.extraction.warnings.push(...evidence.warnings);
     }
-    if (extract) {
+    if (extract && (needSpeech || needText)) {
       try {
         const evidence=await extract({inputPath:input,attemptPath:attempt,signal:attemptSignal});
-        result.transcript=evidence.transcript;
-        result.ocr=evidence.ocr;
-        result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';
+        if(needSpeech){result.transcript=evidence.transcript;result.extraction.transcriptionStatus=evidence.transcript?'extracted':'unavailable';}
+        if(needText)result.ocr=evidence.ocr;
         result.extraction.warnings.push(...evidence.warnings);
       } catch { interruption(attemptSignal);result.extraction.warnings.push('Analyzer extraction failed; retry after checking its local dependencies.'); }
     }
     if (!analyze) return { status: 'needs_analysis', result };
-    // Gemini watches the real file first. If it cannot, the reason is noted and the older method below still runs.
-    let videoNotes;
-    if (watchVideo) {
-      try {
-        const watched = await watchVideo({ job, inputPath: input, durationSeconds: duration, signal: attemptSignal });
-        videoNotes = watched?.notes;
-        if (watched?.warning) result.extraction.warnings.push(watched.warning);
-      } catch (error) {
-        interruption(attemptSignal);
-        if (error.code?.startsWith?.('GEMINI_')) throw new ProcessingError(error.code, error.message + ' The batch stopped here. Start another batch later to carry on.', { stopBatch: true });
-        result.extraction.warnings.push('Gemini could not watch this video, so the older method was used.');
-      }
-      interruption(attemptSignal);
-      if (videoNotes) result.videoNotes = videoNotes;
-    }
     let analyzed;
     try {
-      analyzed = await abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath), ...(videoNotes ? { videoNotes } : {}) }), attemptSignal);
+      analyzed = await timed('summary', () => abortable(analyze({ job, frames, audioPath, transcript:result.transcript, ocr:result.ocr, durationSeconds: duration, signal: attemptSignal, fixture: Boolean(fixturePath), ...(videoNotes ? { videoNotes } : {}) }), attemptSignal));
     } catch (error) {
       interruption(attemptSignal);
+      if (stopped()) throw Object.assign(Error('The run was stopped before this video was analyzed.'), { requeue: true });
       result.extraction.warnings.push('Research provider is unavailable or failed. Analysis remains incomplete. Retry when the provider is available.');
       result.analysisFailure='Analysis failed. Your transcript and on-screen text were saved. Check the provider settings before trying again.';
       return { status: 'failed', result };
@@ -604,12 +657,14 @@ export async function processVideo(job, {
     keepMedia = referenceJob;
     return { status: researchComplete && !fixturePath ? 'completed' : 'needs_analysis', result };
   } catch (error) {
-    if (error instanceof ProcessingError) throw error;
+    if (error instanceof ProcessingError || error.requeue) throw error;
     interruption(attemptSignal);
     throw new ProcessingError('PROCESSING_FAILED', 'The media extraction or local analysis failed.', {
       retryable: error.retryable === true, retryAfterMs: error.retryAfterMs, cause: error,
     });
   } finally {
+    result.timings = timings;
+    onTimings(timings);
     // Only delete the directory created by this invocation, after resolving it.
     await safeWorkspacePath(root);
     await safeWorkspacePath(attempt);
@@ -620,7 +675,7 @@ export async function processVideo(job, {
     if (!currentOwner || currentOwner.token !== owner.token || currentOwner.pid !== process.pid) {
       fail('UNSAFE_CLEANUP', 'The scratch ownership marker is missing or changed; the directory was preserved.');
     }
-    if (ready) {
+    if (ready && (keepMedia || referenceJob || !(cleanReady || toolDownload))) {
       // Retained inputs belong to the saved library. Remove only this attempt's scratch copy.
       await rm(attempt,{recursive:true,force:true});
       result.extraction.mediaKept=result.extraction.mode==='retained';
@@ -643,7 +698,8 @@ export async function processVideo(job, {
 
 async function nearlyBlack(path,ffmpeg,signal){
   try{
-    const {stdout}=await command(ffmpeg,['-v','error','-i',path,'-vf','signalstats,metadata=print:file=-','-f','null','-'],signal);
+    // command() gives back the printed text itself. Reading it as {stdout} made every frame look black (25 Dec 2026).
+    const stdout=await command(ffmpeg,['-v','error','-i',path,'-vf','signalstats,metadata=print:file=-','-f','null','-'],signal);
     const match=stdout.match(/YAVG=([\d.]+)/);
     return Boolean(match&&Number(match[1])<24);
   }catch{return true;}

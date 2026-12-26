@@ -1,8 +1,10 @@
 export class ResearchQueue {
   constructor(store, processor, { concurrency = 1, readyInput = null, minIntervalMs = 1500, now = Date.now } = {}) {
-    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > (readyInput ? 2 : 1)) throw new Error('Concurrency must be 1 unless local inputs are separated');
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 2) throw new Error('Concurrency must be 1 or 2: one download and one analysis');
     this.readyInput=readyInput;
     this.acquiring=false;
+    // One analysis at a time. A video that finished downloading early waits here for its turn.
+    this.analysing=false;this.turns=[];
     this.store = store; this.processor = processor; this.concurrency = concurrency;
     this.minIntervalMs = minIntervalMs; this.now = now; this.active = new Map(); this.ids = new Set();
     this.running = false; this.lastStarted = -Infinity; this.pausedUntil = 0;
@@ -25,6 +27,17 @@ export class ResearchQueue {
     if (this.running) this.timer = setInterval(() => this.tick(), 250);
     return this.status();
   }
+  // Gives the single analysis place to one video. The answer is a function that hands the place to the next one.
+  // Only the queue calls that function, after it has dealt with the result: if a daily limit stops the batch, the next video must not start first.
+  analysisTurn() {
+    // After Stop nothing new is analyzed: the video goes back in the queue, and its file is kept, so it is not downloaded again.
+    const back=()=>Object.assign(Error('The run was stopped before this video was analyzed.'),{requeue:true});
+    if(!this.running)return Promise.reject(back());
+    return new Promise((resolve,reject)=>{
+      const grant=()=>{this.analysing=true;let used=false;resolve(()=>{if(used)return;used=true;this.analysing=false;this.turns.shift()?.grant();});};
+      if(this.analysing)this.turns.push({grant,refuse:()=>reject(back())});else grant();
+    });
+  }
   tick() {
     if (!this.running) return;
     const now = this.now();
@@ -38,6 +51,8 @@ export class ResearchQueue {
       if(!job)break;
       const ready=this.readyIds.has(job.id);
       const began=now;
+      // How long this download had to wait for the 20-second pause, for the step times in the last-run view.
+      const waitedMs=ready||!Number.isFinite(this.lastStarted)?0:Math.max(0,now-Math.max(this.lastStarted,this.startedAt));
       let acquiring=!ready;
       if(acquiring)this.acquiring=true;
       // Release the single download slot only after all external post reads finish.
@@ -47,9 +62,10 @@ export class ResearchQueue {
         this.acquiring=false;
         this.lastStarted=this.now();
       };
+      let endTurn=()=>{};
       const controller = new AbortController();
       this.active.set(job.id, controller);
-      Promise.resolve().then(() => this.processor(job,controller.signal,{ready,acquired}))
+      Promise.resolve().then(() => this.processor(job,controller.signal,{ready,acquired,waitedMs,analysisTurn:async()=>{endTurn=await this.analysisTurn();}}))
         .then(result => {
           if(controller.signal.aborted){this.store.interrupt(job.id,this.now());return;}
           const latest=this.store.get(job.id);
@@ -66,12 +82,14 @@ export class ResearchQueue {
         })
         .catch(error => {
           if (controller.signal.aborted) { this.store.interrupt(job.id,this.now()); return; }
+          // Stopped while waiting: back in the queue, not a failure.
+          if (error.requeue) { this.store.interrupt(job.id,this.now()); return; }
           // The free Gemini limit is used up: put this post back and stop. The next run carries on from here.
           if (error.stopBatch) { this.store.interrupt(job.id,this.now()); this.pause(error.message); return; }
           if (error.retryAfterMs) this.pausedUntil = Math.max(this.pausedUntil,this.now()+Math.min(3600000,error.retryAfterMs));
           this.store.fail(job.id, error, this.now());if(this.store.get(job.id)?.status==='failed')this.finished.add(job.id);
         }).finally(() => {
-          acquired();
+          acquired();endTurn();
           this.durations.push(this.now()-began);
           this.active.delete(job.id);
           if(this.running)this.tick();
@@ -82,7 +100,7 @@ export class ResearchQueue {
     const pending=new Set([...this.ids].filter(id=>!this.finished.has(id)));
     if (!this.active.size && !this.store.hasReady(pending, now) && !this.store.hasWaiting(pending)) this.pause();
   }
-  pause(reason) { if(reason)this.reason=reason;this.running = false; if (this.timer) clearInterval(this.timer); this.timer = undefined;if(!this.active.size)this.onIdle?.(); }
+  pause(reason) { if(reason)this.reason=reason;this.running = false; if (this.timer) clearInterval(this.timer); this.timer = undefined;for(const turn of this.turns.splice(0))turn.refuse();if(!this.active.size)this.onIdle?.(); }
   async stop() { this.pause(); for (const controller of this.active.values()) controller.abort(); while (this.active.size) await new Promise(r => setTimeout(r, 20)); }
-  status() { return { running: this.running, active: this.active.size, batchSize: this.ids.size, concurrency: this.concurrency, maxBatch: 25, done:this.finished?.size||0, estimatedSecondsLeft:this.running?Math.ceil(((this.ids.size-(this.finished?.size||0))*(this.durations?.length?this.durations.reduce((a,b)=>a+b,0)/this.durations.length:120)+Math.max(0,[...this.ids].filter(id=>!this.readyIds.has(id)&&!this.finished.has(id)).length-1)*this.minIntervalMs)/1000):0, etaIsEstimate:true, stopReason:this.reason||null }; }
+  status() { return { running: this.running, active: this.active.size, batchSize: this.ids.size, concurrency: this.concurrency, maxBatch: 25, done:this.finished?.size||0, estimatedSecondsLeft:this.running?Math.ceil(((this.ids.size-(this.finished?.size||0))*/* Videos overlap, so the time per finished video is used, not each video's own length. */(this.durations?.length?(this.now()-this.startedAt)/this.durations.length:120)+Math.max(0,[...this.ids].filter(id=>!this.readyIds.has(id)&&!this.finished.has(id)).length-1)*this.minIntervalMs)/1000):0, etaIsEstimate:true, stopReason:this.reason||null }; }
 }

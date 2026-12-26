@@ -123,6 +123,7 @@ export class ProjectApplyPlans {
 
   async run(plan) {
     let recorded = false;
+    const began = performance.now();
     const record = async (usage, responseContent) => {
       recorded = true;
       this.state.costUSD = usage?.estimatedUSD ?? null;
@@ -166,6 +167,9 @@ export class ProjectApplyPlans {
     } catch (error) {
       if (!recorded) await record(null);
       throw error;
+    } finally {
+      // Shown with the other step times in the last-run view.
+      this.store.addStepTimes?.(plan.videoId, { applyPlans: Math.round(performance.now() - began) });
     }
   }
 

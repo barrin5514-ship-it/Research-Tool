@@ -64,6 +64,10 @@ export class LibraryStore {
   logEvent(videoId,action,detail,at=Date.now()){this.db.prepare('INSERT INTO events(video_id,action,detail,at) VALUES(?,?,?,?)').run(videoId,action,String(detail).slice(0,500),at);}
   setting(key,fallback){const row=this.db.prepare('SELECT value FROM project_settings WHERE key=?').get(key);return row?JSON.parse(row.value):fallback;}
   setSetting(key,value){this.db.prepare('INSERT OR REPLACE INTO project_settings VALUES(?,?)').run(key,JSON.stringify(value));}
+  // How long each step took for the posts of the last run. Kept as one small setting, so no new table is needed.
+  startStepTimes(run){this.setSetting('last-run-timings',{run,posts:{}});}
+  addStepTimes(videoId,times){const saved=this.setting('last-run-timings',{run:null,posts:{}});saved.posts[videoId]={...saved.posts[videoId],...times};this.setSetting('last-run-timings',saved);}
+  stepTimes(run){const saved=this.setting('last-run-timings',{run:null,posts:{}});return saved.run===run?saved.posts:{};}
   logCheck(kind,result,at=Date.now()){this.db.prepare('INSERT INTO scheduled_checks(kind,result_json,at) VALUES(?,?,?)').run(kind,JSON.stringify(result),at);}
   checkLogs(kind,limit=10){return this.db.prepare('SELECT result_json,at FROM scheduled_checks WHERE kind=? ORDER BY id DESC LIMIT ?').all(kind,limit).map(r=>({...JSON.parse(r.result_json),at:r.at}));}
   combinations(){return this.db.prepare('SELECT * FROM project_combinations ORDER BY created_at DESC,rowid DESC').all().map(r=>({id:r.id,projectId:r.project_id,fingerprint:r.fingerprint,sources:JSON.parse(r.sources_json),plans:JSON.parse(r.plans_json),usage:r.usage_json?JSON.parse(r.usage_json):null,createdAt:r.created_at,verification:'NOT VERIFIED'}));}
@@ -143,13 +147,6 @@ export class LibraryStore {
     });
   }
   finish(id, { status, result }, now = Date.now()) {
-    // Automatic analysis leaves one apply plan per matched idea; save it before the result row.
-    if (Array.isArray(result?.autoApplyPlans)) {
-      for (const item of result.autoApplyPlans) {
-        if (item?.projectId && item?.plan && !item.plan.alreadyHave) this.saveApplyPlan({ projectId: item.projectId, videoId: id, plan: item.plan, usage: item.usage || null, at: now });
-      }
-      delete result.autoApplyPlans;
-    }
     if(result?.skipReason==='visual_reference')this.db.prepare('INSERT OR IGNORE INTO reference_history VALUES(?,?,?)').run(id,this.db.prepare('SELECT result_json FROM videos WHERE id=?').get(id)?.result_json||null,now);
     // A failed second look must not wipe the good result from the first one.
     if (status === 'failed') {

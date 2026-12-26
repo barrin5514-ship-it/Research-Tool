@@ -34,6 +34,7 @@ import {DRAFT_PROFILES} from './project-drafts.mjs';
 import {enrichPosts} from './post-enrichment.mjs';
 import {createStaticResolver} from './static-files.mjs';
 import {createVideoWatcher,geminiModels} from './gemini-video.mjs';
+import {createInstagramPace,INSTAGRAM_GAP_MS} from './instagram-pace.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE_FILE=process.env.RESEARCH_USAGE_FILE||join(ROOT,'.research-data','deepseek-usage.jsonl');
@@ -94,7 +95,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
       if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
-        limitations:['Choose up to 25 videos. Downloads are paced separately from local analysis.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
+        limitations:['Choose up to 25 videos. The next video downloads while the current one is analyzed; Instagram requests stay 20 seconds apart.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
       const expected = Buffer.from(csrf);
@@ -232,9 +233,9 @@ export async function start() {
   try {
     const port = Number(process.env.RESEARCH_PORT || 5199);
     if (!Number.isInteger(port) || port<1024 || port>65535) throw new Error('RESEARCH_PORT must be 1024–65535');
-    // Two slots are safe only for local runs with the separate acquisition gate.
+    // Two videos can be open at once: one downloading, one being analyzed. The queue never lets two do the same step.
     const parallel=process.env.RESEARCH_PROVIDER==='local'&&process.env.RESEARCH_LOCAL_AI==='1';
-    const concurrency=parallel?2:1;
+    const concurrency=2,pace=createInstagramPace();
     const browserSession=await createBrowserFallback();
     // Warm the cached browser status during startup so the first dashboard poll
     // does not wait on the Windows process scan.
@@ -258,15 +259,17 @@ export async function start() {
       }
       return processVideo(job,{
         scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),
-        cobaltUrl:'http://127.0.0.1:9100',signal,...gate,extract,nativeExtract,
+        cobaltUrl:'http://127.0.0.1:9100',signal,...gate,pace,extract,nativeExtract,cleanReady:!parallel,
+        stopped:()=>Boolean(batches?.current?.stopped),onTimings:times=>store.addStepTimes(job.id,times),
         analyze:parallel?input=>batches.localAnalysis(input,analyze,process.env.RESEARCH_LOCAL_MODEL):analyze,
         ...(batches?.gemini?{watchVideo:input=>batches.watchVideo(input)}:{}),
         acquireFallback:browserSession.acquire,readMetadata:url=>browserSession.postPreview(url)
       });
     };
     queue=new ResearchQueue(store,processPost,{
-      concurrency,minIntervalMs:20_000,
-      readyInput:parallel?id=>retainedInput(join(data,'retained-media'),id):null
+      concurrency,minIntervalMs:INSTAGRAM_GAP_MS,
+      // A video already kept on this computer needs no download, so it does not wait for the Instagram pause.
+      readyInput:id=>retainedInput(join(data,'retained-media'),id)
     });
     // Keep the optional key private to this batch controller, never in child process environments.
     let splitKey,splitFetch;
@@ -290,7 +293,7 @@ export async function start() {
     let close;
     server = createApp({deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:braveKey(),braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
     await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
-    console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, concurrency ${concurrency}. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
+    console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, one download and one analysis at a time. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
     let closing=false;
     close=async()=>{if(closing)return;closing=true;server.close();await server.maintenanceClose();server.closeIdleConnections();await queue.stop();await rechecks.close();await combinations.close();batches.end();await batches.pendingWrite;store.close();await release();};
     process.once('SIGINT',()=>close().then(()=>process.exit(0))); process.once('SIGTERM',()=>close().then(()=>process.exit(0)));

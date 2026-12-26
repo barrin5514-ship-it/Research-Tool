@@ -3,7 +3,7 @@ import {mountWishlist} from './wishlist-view.mjs';
 import {postDestination,postDetail,runNowState,savedRunState} from './post-view.mjs';
 import {submitLinks,previewTitle} from './add-links.mjs';
 import {displayRoutes,projectVideoIdeas,projectResultAnchor} from './result-routing.mjs';
-import {lastRunOutcome} from './last-run.mjs';
+import {lastRunOutcome,stepTimes} from './last-run.mjs';
 import {INPUT_LIMITS,validateImportFile} from './input-limits.mjs';
 import {nextBatch,finishedWithoutGemini} from './batch-preview.mjs';
 import {switchKey,postJson} from './sync-controls.mjs';
@@ -261,7 +261,9 @@ function render(){
 
   const progress=`${batchState} · ${batch?.done??q.done??0} of ${batch?.total??q.batchSize??0} done · ${costText}`;
   $('batch-progress').textContent=progress+(q.running?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':'');
-  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));return row;}));
+  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));
+   // How long each step took for this post.
+   const times=stepTimes(post.timings,{provider:video?.result?.provenance?.provider});if(times)row.append(el('p','Time per step: '+times,'small step-times'));return row;}));
   if(!posts.length)$('batch-posts').append(el('li','Choose a collection and start a batch to see its posts.','small'));
   $('pause').disabled=!q.running&&!q.active&&!state.rechecks?.running;
   const money=spendingCards(state.spending,state.balance);

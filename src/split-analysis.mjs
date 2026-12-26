@@ -43,7 +43,7 @@ export function splitAnalyzer(batch,{apiKey,fetcher,onUsage,store}){
     const analyze=createDeepSeekResearch({
       apiKey,approved:true,
       // Sorting needs the owner's categories. They are sent only with Gemini's description, and kept short to stay under the price limit.
-      getProjects:()=>input.videoNotes?store.activeProjects().map(p=>({...p,profile:null,description:p.description.slice(0,400)})):[],autoApplyPlans:false,retryOnInvalid:false,
+      getProjects:()=>input.videoNotes?store.activeProjects().map(p=>({...p,profile:null,description:p.description.slice(0,400)})):[],retryOnInvalid:false,
       fetcher:async(target,options)=>{
         const body=JSON.parse(options.body);
         if(target!==DEEPSEEK_ENDPOINT||body.model!=='deepseek-flash'||body.max_tokens!==1200||

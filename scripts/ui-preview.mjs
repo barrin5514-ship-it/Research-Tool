@@ -176,7 +176,15 @@ await writeFile(join(batchRoot, 'batch-00000000-0000-0000-0000-000000000000.json
   requests: [{ id: 'PREVIEW01', usage: { estimatedUSD: 0.0011, totalTokens: 2_140 } }],
 }, null, 2));
 
-const app = createApp({ store, queue, thumbnailRoot, batches, balanceTracker, port });
+// Made-up reference posts and step times, so the older-references button and the last-run view can be checked.
+store.import(Array.from({ length: 35 }, (_, i) => ({ shortcode: 'PREVIEWREF' + i, url: 'https://www.instagram.com/p/PREVIEWREF' + i + '/', title: 'Example reference ' + (i + 1), collections: ['reference'] })), { now: now - 40 * hour });
+store.startStepTimes('batch-00000000-0000-0000-0000-000000000000.json');
+store.addStepTimes('PREVIEW01', { download: 8200, pageRead: 4100, prepare: 2100, gemini: 71000, summary: 6400, waiting: 12000 });
+store.addStepTimes('PREVIEW02', { download: 7300, pageRead: 3900, prepare: 2400, whisper: 31000, ocr: 1100, summary: 5900, waiting: 20000, applyPlans: 3000 });
+// The hand-off uses a temporary folder and never reads Personafy or Instagram here.
+const handoffOptions = { root: join(root, 'handoff'), audit: async () => ({ posts: [], checkedAt: new Date(now).toISOString() }), acquire: async () => { throw Error('Preview server never downloads'); } };
+store.setSetting('reference-handoff', { enabled: false, lastSynced: null, message: 'Reference hand-off is off.', offReason: 'Instagram showed a security warning. Open Instagram, check it, then switch the hand-off on again.' });
+const app = createApp({ store, queue, thumbnailRoot, batches, balanceTracker, port, handoffOptions });
 const server = await new Promise((resolve, reject) => {
   const instance = app;
   instance.once('error', reject);

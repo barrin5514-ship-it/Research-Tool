@@ -30,16 +30,18 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     metadata.mediaCount=metadata.itemList?.itemCount??null;
     if(metadata.itemList)metadata.hasVideo=metadata.itemList.items.some(item=>item.kind==='video');
 if(captureThumbnail){
+    // 'optional': a missing preview picture must not lose the rest of what was read from the page.
+    const notNeeded=value=>error=>{if(captureThumbnail==='optional')return value;throw error;};
     // Prefer the post's own cover image. Navigating to it uses the signed-in browser,
     // so the CDN cannot hand back a blank or black placeholder.
     if(metadata.thumbnailUrl){
       try{await page('Page.navigate',{url:metadata.thumbnailUrl});await wait(1400);const coverShot=await page('Page.captureScreenshot',{format:'jpeg',quality:70,clip:{x:0,y:0,width:700,height:700,scale:1}});if(coverShot.data)return {...metadata,thumbnailBase64:coverShot.data,thumbnailSource:'cover'};}catch{}
     }
-    const rect=await evalPage(`(()=>{const img=document.querySelector('main article img');const el=img||document.querySelector('main article')||document.querySelector('main');if(!el)return null;el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return {x:Math.max(0,r.x),y:Math.max(0,r.y),width:Math.max(160,Math.min(700,r.width)),height:Math.max(160,Math.min(700,r.height))};})()`);
+    const rect=await evalPage(`(()=>{const img=document.querySelector('main article img');const el=img||document.querySelector('main article')||document.querySelector('main');if(!el)return null;el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return {x:Math.max(0,r.x),y:Math.max(0,r.y),width:Math.max(160,Math.min(700,r.width)),height:Math.max(160,Math.min(700,r.height))};})()`).catch(notNeeded(null));
     await wait(500);
-    if(!rect)throw Error('No thumbnail area was visible on the post page.');
-    const shot=await page('Page.captureScreenshot',{format:'jpeg',quality:70,clip:{...rect,scale:1}});
-    if(!shot.data)throw Error('The thumbnail could not be captured.');
+    if(!rect){if(captureThumbnail==='optional')return metadata;throw Error('No thumbnail area was visible on the post page.');}
+    const shot=await page('Page.captureScreenshot',{format:'jpeg',quality:70,clip:{...rect,scale:1}}).catch(notNeeded({}));
+    if(!shot.data){if(captureThumbnail==='optional')return metadata;throw Error('The thumbnail could not be captured.');}
     return {...metadata,thumbnailBase64:shot.data,thumbnailSource:'article'};
   }
   if(captureVideo){if(blocked)throw Object.assign(Error('Instagram requires attention.'),{safetyStop:true});const response=await Promise.race([cdp.send('Runtime.evaluate',{expression:referenceRecorderScript(),awaitPromise:true,returnByValue:true},sessionId),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('Recording timed out.')),110000);timer.unref();})]);const media=response.result?.value;if(blocked||media?.safetyStop)throw Object.assign(Error('Instagram requires attention.'),{safetyStop:true});if(!media?.base64)throw Error('A full browser recording was unavailable.');return {...media,bytes:Buffer.from(media.base64,'base64'),base64:undefined};}return metadata;}

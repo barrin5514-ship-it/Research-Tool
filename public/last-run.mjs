@@ -10,3 +10,14 @@ export function lastRunOutcome(video,{active=false,label,reason,projects=[]}={})
  if(video?.status==='needs_analysis'||label==='Failed')return {status:'Failed',reason:reason||'The video was read, but no usable analysis was saved.'};
  return {status:'Skipped',reason:reason||'This post was not processed before the run stopped.'};
 }
+
+// The time each step took for one post, in plain words. Steps that did not run are named at the end, so nothing looks forgotten.
+const STEPS=[['download','Download'],['pageRead','Page read'],['prepare','Frames'],['gemini','Gemini'],['whisper','Whisper'],['ocr','OCR'],['summary','Summary'],['applyPlans','Apply plans'],['waiting','Waiting']];
+export function stepTimes(timings,{provider}={}){
+ if(!timings||!Object.keys(timings).length)return '';
+ const name=(key,label)=>key==='summary'&&provider==='deepseek'?'DeepSeek summary':label;
+ const length=ms=>{const seconds=Math.round(ms/1000);return ms<950?'under 1s':seconds<60?seconds+'s':Math.floor(seconds/60)+'m '+seconds%60+'s';};
+ const used=STEPS.filter(([key])=>Number.isFinite(timings[key])&&timings[key]>0).map(([key,label])=>name(key,label)+' '+length(timings[key]));
+ const unused=STEPS.filter(([key])=>!(timings[key]>0)&&key!=='prepare').map(([key,label])=>name(key,label));
+ return used.join(' · ')+(unused.length?' · Not used: '+unused.join(', '):'');
+}

@@ -52,7 +52,7 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
   // Used by the saved-page reader each time it opens the signed-in browser.
   const devtools=async()=>(await personafy('devtools-browser.ts')).startDevtoolsBrowser;
   // Reads a post page in the signed-in browser, and downloads a file address it lists. Both are the ones the reference hand-off uses.
-  if(realBrowser)readPost??=async url=>{const {readSavedPage}=await import('./saved-page.mjs');return readSavedPage({browserPath,profile,postUrl:url,startBrowser:await devtools()});};
+  if(realBrowser)readPost??=async url=>{const {readSavedPage}=await import('./saved-page.mjs');return readSavedPage({browserPath,profile,postUrl:url,captureThumbnail:'optional',startBrowser:await devtools()});};
   fetchFile??=async url=>(await personafy('public-fetch.ts')).publicFetch(url,{maxBytes:MAX,timeoutMs:60_000,headers:{accept:'video/*,application/octet-stream'}});
   launch??=async()=>{const child=spawn(browserPath,[`--user-data-dir=${profile}`,'--no-first-run','--no-default-browser-check','--disable-sync','--new-window','https://www.instagram.com/accounts/login/'],{shell:false,windowsHide:false,detached:true,stdio:'ignore'});await new Promise((ok,no)=>{child.once('spawn',ok);child.once('error',no);});child.unref();};
   if(ytDlp===undefined){ytDlp=process.env.RESEARCH_YTDLP_PATH||null;if(!ytDlp)try{ytDlp=(await run('where.exe',['yt-dlp'],{windowsHide:true})).stdout.trim().split(/\r?\n/)[0]||null;}catch{}}
@@ -102,7 +102,8 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
     async status(){return statusSnapshot();},
     async connect(){cachedStatus=null;return locked(async()=>{if(!capture||!browserPath)throw problem('BROWSER_UNAVAILABLE','No supported installed browser was found.');if(!await windowOpen())await launch();return {message:'Sign into Instagram yourself in the Research Agent browser. Close that window, then click “I signed in and closed the browser”.'};});},
     async confirm(){cachedStatus=null;return locked(async()=>{if(await windowOpen())throw problem('BROWSER_BUSY','Close the Research Agent sign-in browser first.');await save({...await readMeta(),ownerConfirmed:true});return {message:'Your confirmation was saved. Session access will be tested during capture.'};});},
-    async acquire({job,attemptPath,inputPath,signal}){return locked(async()=>{
+    // rest: waits until Instagram may be asked again. timed: records how long a step took. Both come from the video queue.
+    async acquire({job,attemptPath,inputPath,signal,rest=async()=>{},timed=(name,fn)=>fn()}){return locked(async()=>{
       const source=new URL(job.url??job.sourceUrl);
       if(source.protocol!=='https:'||!['www.instagram.com','instagram.com'].includes(source.hostname)||source.port||source.username||source.password||!/^\/(p|reels?|tv)\/[A-Za-z0-9_-]+\/?$/.test(source.pathname))throw problem('INVALID_SOURCE','Only individual Instagram videos are supported.');
       source.search='';source.hash='';
@@ -121,8 +122,9 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
       // Instagram shows its videos only to a signed-in browser now (25 Dec 2026), so ask the signed-in page which file belongs to this post.
       if(readPost&&meta.ownerConfirmed){
         const warned=()=>problem('INSTAGRAM_LOGIN_REQUIRED','Instagram asked for a sign-in or security check. Check the Research Agent browser before trying again.');
-        let items=[];
-        try{items=(await readPost(source.href))?.itemList?.items||[];}
+        let items=[],page=null;
+        if(ytDlp)await rest();
+        try{page=await timed('pageRead',()=>readPost(source.href));items=page?.itemList?.items||[];}
         catch(error){signal?.throwIfAborted();if(error?.safetyStop)throw warned();if(error?.code==='POST_UNAVAILABLE')throw problem('POST_UNAVAILABLE',error.message);}
         signal?.throwIfAborted();
         const video=items.find(item=>item.kind==='video');
@@ -135,19 +137,20 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
           const whole=!(Number(file?.headers?.['content-length'])>file?.bytes?.length);
           if(file?.status===200&&whole&&file.bytes?.length<=MAX&&fileKind(file.bytes)==='video'){
             await writeFile(inputPath,file.bytes,{flag:'wx'});
-            return {bytes:file.bytes.length,method:'instagram_post_file'};
+            /* The page is already read, so its caption and cover are passed on instead of opening the page a second time. */return {bytes:file.bytes.length,method:'instagram_post_file',...(page.caption!==undefined?{page}:{})};
           }
         }
       }
       if(!capture)throw problem('BROWSER_UNAVAILABLE','Cobalt failed and no supported browser is installed.');
       const anonymous=join(attemptPath,'anonymous-browser');await mkdir(anonymous);
+      if(ytDlp||readPost&&meta.ownerConfirmed)await rest();
       let media,method='browser_recording';
       try{media=await capture.capture(source.href,{want:'video',maxRecordMs:90_000,signal,cacheDir:join(attemptPath,'playback-cache'),profileDir:anonymous});}
       catch(error){
         signal?.throwIfAborted();
         if(!error.signInWall)throw problem('BROWSER_CAPTURE_FAILED','Anonymous browser capture could not access a playable video. No security checks were bypassed.');
         if(!meta.ownerConfirmed)throw problem('INSTAGRAM_LOGIN_REQUIRED','Connect Instagram using the dashboard, sign in manually, and close its browser.');
-        method='browser_recording_signed_in';
+        method='browser_recording_signed_in';await rest();
         try{media=await capture.capture(source.href,{want:'video',maxRecordMs:90_000,signal,cacheDir:join(attemptPath,'playback-cache'),profileDir:profile});}
         catch{signal?.throwIfAborted();throw problem('SIGNED_IN_CAPTURE_FAILED','The Research Agent sign-in could not access this video. Reconnect Instagram or inspect the post manually.');}
       }
