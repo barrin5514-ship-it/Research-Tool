@@ -4,7 +4,8 @@ export function combinationSources(videos,project,excluded=[]){return dashboardV
 export function isReferenceCollection(video){return (video.collections||[]).some(name=>collectionKey(name)==='reference');}
 // Posts in "reference" are pictures to copy, so they never go to Gemini, DeepSeek or the local AI, whatever the exclusion list says.
 // Only the owner's own "Not reference" (researchOverride) changes that.
-export function collectionExcluded(video,excluded=[]){return !video.researchOverride&&(isReferenceCollection(video)||(video.collections||[]).some(name=>excluded.some(item=>collectionKey(item)===collectionKey(name))));}
+// A post that was sent to CoachLab or Personafy, or hidden by the owner, is finished here: no list, batch or plan uses it again.
+export function collectionExcluded(video,excluded=[]){return Boolean(video.sentTo)||!video.researchOverride&&(isReferenceCollection(video)||(video.collections||[]).some(name=>excluded.some(item=>collectionKey(item)===collectionKey(name))));}
 export function visualReference(video){return !video.researchOverride&&video.result?.skipReason==='visual_reference';}
 export function researchCounts(videos,excluded){const counts=demoCounts(videos,excluded);return {excluded:counts.excluded,remaining:counts.left};}
 export function shortSummary(video){
@@ -21,7 +22,7 @@ export function collectNewIdeas(videos,projectList){
 
 export function resultAnswers(video){
  const result=video.result;
- const direct=normalizeAnswers(result?.answers);
+ const direct=answerSections(video);
  if(direct)return Object.fromEntries(ANSWER_KEYS.map(key=>[key,direct[key].explanation]));
  if(!result)return {what:shortSummary(video),why:'Usefulness has not been assessed yet.',next:'Process the post before deciding what to try.'};
  const recommendations=(result.recommendations||[]).filter(r=>r.application?.trim()&&!/\b(no credible|no clear|no specific|unrelated|irrelevant)\b/i.test(r.application));
@@ -30,7 +31,8 @@ export function resultAnswers(video){
  return {what:shortSummary(video),why:projects.length?`The saved analysis suggests possible uses for ${projects.join(', ')}. These suggestions still need checking.`:'A useful application has not been established from the available evidence.',next:next?(next.length>420?next.slice(0,417)+'…':next):'Read the transcript and check the source before deciding whether to try anything.'};
 }
 
-export function answerSections(video){return normalizeAnswers(video.result?.answers);}
+// Older results keep answers that were set aside by a stricter rule; they are shown now if they are usable.
+export function answerSections(video){return normalizeAnswers(video.result?.answers)||normalizeAnswers(video.result?.savedAnswerDetails);}
 
 export function evidenceLabels(result){
  return [
@@ -54,8 +56,9 @@ export function libraryView(videos,excluded=[]){const visible=videos.filter(v=>!
 
 export const DEMO_DESCRIPTIONS={Pennywise:'My stock trading bot. Matches anything about trading, stocks, markets, strategies or forecasting.',Personafy:'My AI influencer studio. Matches AI influencers, AI image and video generation, motion, AI voice, captions and copywriting, and video download or capture tools like Cobalt.','Dev Squad AI':'My AI coding agent. Matches AI coding tools, agent workflows, prompting, code review and automation.','Sims 4 Upgrades':'Upgrading The Sims 4. Matches mods, scripting, custom content, graphics, gameplay changes and AI tools for the game.',Tech: "General tech ideas that don't fit another project yet."};
 export function hasDeepSeekResult(video){return video?.result?.provenance?.provider==='deepseek'&&!video.result?.skipReason&&Boolean(video.result?.summary||video.result?.recipe);}
-export function videoStatus(video){if(video.result?.skipReason==='insufficient_content')return 'Skipped: not enough content to analyze';if(video.status==='failed')return 'Failed';if(video.status==='running')return 'Working on it';if(visualReference(video)||video.status==='skipped')return 'Excluded';if(video.result?.needsReview)return 'Needs Review';if(hasDeepSeekResult(video))return 'Summary ready · claims not checked';if(video.status==='needs_analysis'||video.result?.extraction?.audioExtracted||video.result?.transcript)return 'Ready for analysis';return 'Not started';}
-export function demoCounts(videos,excluded=[]){const all=dashboardVideos(videos),isExcluded=v=>collectionExcluded(v,excluded)||visualReference(v)||v.status==='skipped';return {discovered:all.length,excluded:all.filter(v=>isExcluded(v)||isReferenceCollection(v)).length,left:all.filter(v=>!isExcluded(v)&&!isReferenceCollection(v)&&!hasDeepSeekResult(v)&&v.status!=='failed').length,summary:all.filter(hasDeepSeekResult).length,failed:all.filter(v=>!isExcluded(v)&&!isReferenceCollection(v)&&v.status==='failed').length};}
+export const sentLabel=video=>video.sentTo?.to==='hidden'?'Hidden by you':(video.sentTo?.pending?'Being sent to ':'Sent to ')+video.sentTo?.to;
+export function videoStatus(video){if(video.sentTo)return sentLabel(video);if(video.result?.skipReason==='insufficient_content')return 'Skipped: not enough content to analyze';if(video.status==='failed')return 'Failed';if(video.status==='running')return 'Working on it';if(visualReference(video)||video.status==='skipped')return 'Excluded';if(video.result?.needsReview)return 'Needs Review';if(hasDeepSeekResult(video))return 'Summary ready · claims not checked';if(video.status==='needs_analysis'||video.result?.extraction?.audioExtracted||video.result?.transcript)return 'Ready for analysis';return 'Not started';}
+export function demoCounts(videos,excluded=[]){const all=dashboardVideos(videos),isExcluded=v=>collectionExcluded(v,excluded)||visualReference(v)||v.status==='skipped';return {discovered:all.length,sent:all.filter(v=>v.sentTo&&!isReferenceCollection(v)).length,excluded:all.filter(v=>isReferenceCollection(v)||(!v.sentTo&&isExcluded(v))).length,left:all.filter(v=>!isExcluded(v)&&!isReferenceCollection(v)&&!hasDeepSeekResult(v)&&v.status!=='failed').length,summary:all.filter(v=>!v.sentTo&&hasDeepSeekResult(v)).length,failed:all.filter(v=>!isExcluded(v)&&!isReferenceCollection(v)&&v.status==='failed').length};}
 // A missing Personafy file is checked first so it is not mistaken for a removed post.
 export function failedReason(video){const code=String(video.error||'').toUpperCase();if(code==='PERSONAFY_CAPTURE_UNAVAILABLE')return 'The Personafy capture files could not be loaded. Put them back, restart the Research Tool, then try again.';if(code==='ANALYSIS_FAILED')return video.result?.analysisFailure||'Analysis failed. Saved text is available; check the provider before trying again.';if(code==='SLIDESHOW_FAILED')return 'The pictures of this post could not be downloaded. You can try it again.';if(code==='CAPTURE_DAILY_LIMIT')return 'The daily number of backup downloads was used up. Try it again tomorrow.';if(code==='NO_VIDEO')return 'This post has pictures only, so there is no video to analyze.';if(/LOGIN|SIGN.*IN/.test(code))return 'Sign in to Instagram, then try this video again.';if(/DELETED|PRIVATE|UNAVAILABLE/.test(code))return 'This post may be private, removed or unavailable.';if(/LIMIT|TOO_LARGE|TOO_LONG/.test(code))return 'This video exceeded the current size or time limit.';if(/CAPTURE|COBALT|DOWNLOAD/.test(code))return 'The video could not be downloaded or captured.';if(video.status==='needs_analysis')return 'The video was read, but its summary could not be finished.';return 'This video could not be read. You can try it again.';}
 export function projectIdeaBullets(text){return String(text||'').split(/(?<=[.!?])\s+|[\r\n]+/).map(x=>x.trim()).filter(Boolean).slice(0,3).map(line=>line.split(/\s+/).length>18?line.split(/\s+/).slice(0,18).join(' ')+'…':line);}

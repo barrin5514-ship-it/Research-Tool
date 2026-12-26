@@ -8,7 +8,7 @@ test('DeepSeek uses official address, text only, normalized unverified output an
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const records=[];
  try{const research=createDeepSeekResearch({apiKey:'test-only-key',approved:true,onUsage:async x=>records.push(x),fetcher:async(url,options)=>{assert.equal(url,DEEPSEEK_ENDPOINT);assert.equal(options.redirect,'error');return fetch(`http://127.0.0.1:${server.address().port}/chat/completions`,options);}});
  const result=await research({job:{id:'test',url:'https://www.instagram.com/p/Test/',collections:['Tech','reference','bjj','Dev Squad AI']},transcript:'Transcript Synthetic source text explains a useful technique with enough content for analysis.',ocr:[{text:'On screen'}],frames:[{path:'never-read.jpg'}]});
- assert.deepEqual(JSON.parse(requestBody.messages[1].content).collections,['Tech']);assert.equal(authorization,'Bearer test-only-key');assert.ok(requestBody.messages.every(x=>typeof x.content==='string'));const sent=JSON.stringify(requestBody);assert.match(sent,/Transcript/);assert.match(sent,/On screen/);assert.match(sent,/Pennywise/);assert.ok(!sent.includes('never-read')&&!sent.includes('image_url')&&!sent.includes('test-only-key'));
+ assert.deepEqual(JSON.parse(requestBody.messages[1].content).collections,['Tech','bjj']);assert.equal(authorization,'Bearer test-only-key');assert.ok(requestBody.messages.every(x=>typeof x.content==='string'));const sent=JSON.stringify(requestBody);assert.match(sent,/Transcript/);assert.match(sent,/On screen/);assert.match(sent,/Pennywise/);assert.ok(!sent.includes('never-read')&&!sent.includes('image_url')&&!sent.includes('test-only-key'));
  assert.equal(result.claims[0].status,'NOT VERIFIED');assert.deepEqual(result.claims[0].sources,[]);assert.deepEqual(result.visualFindings,[]);assert.equal(records.length,1);assert.equal(result.usage.totalTokens,1100);assert.ok(Math.abs(result.usage.estimatedUSD-0.0003612)<1e-12);
  assert.deepEqual(result.answers,sampleAnswers);assert.match(requestBody.messages[0].content,/2 or 3 short bullets directly/);assert.match(requestBody.messages[0].content,/fewer than 15 words/);
  }finally{await new Promise(resolve=>server.close(resolve));}
@@ -16,7 +16,7 @@ test('DeepSeek uses official address, text only, normalized unverified output an
 
 test('invalid short bullets preserve paid summary without rewriting or automatic paid retries',async()=>{
  let calls=0,usageRecorded=0;
- const answers=structuredClone(sampleAnswers);answers.what.bullets=['word '.repeat(15).trim(),'Check this first.'];
+ const answers=structuredClone(sampleAnswers);answers.what.bullets=['word '.repeat(31).trim(),'Check this first.'];
  const research=createDeepSeekResearch({approved:true,apiKey:'stand-in-key',onUsage:async()=>usageRecorded++,fetcher:async()=>{calls++;return Response.json({usage:{prompt_tokens:10,completion_tokens:10},choices:[{message:{content:JSON.stringify({summary:'A saved description',answers})}}]});}});
  const result=await research({job:{},transcript:'Synthetic source text explains a useful technique with enough content for analysis.'});assert.equal(result.summary,'A saved description');assert.equal(result.answers,undefined);assert.deepEqual(result.savedAnswerDetails,answers);assert.ok(result.validationWarnings.length);assert.equal(calls,1);assert.equal(usageRecorded,1);
 });
@@ -34,4 +34,10 @@ test('usage is recorded even if paid output cannot be normalized, and the malfor
 test('one broken answer is retried once and succeeds on the second attempt',async()=>{
  let calls=0;const research=createDeepSeekResearch({approved:true,apiKey:'test',retryOnInvalid:true,fetcher:async()=>{calls++;return Response.json({usage:{prompt_tokens:2,completion_tokens:3},choices:[{message:{content:calls===1?'not json':JSON.stringify({summary:'A saved description after retry',answers:sampleAnswers,claims:[],recommendations:[]})}}]})}});
  const result=await research({job:{},transcript:'Synthetic source text explains a useful technique with enough content for analysis.'});assert.equal(calls,2);assert.equal(result.summary,'A saved description after retry');
+});
+
+test('a fighting drill labelled as only a pose is still analyzed, because it belongs in CoachLab',async()=>{
+ const reply=suggested=>createDeepSeekResearch({approved:true,apiKey:'stand-in-key',onUsage:async()=>{},fetcher:async()=>Response.json({usage:{prompt_tokens:10,completion_tokens:10},choices:[{message:{content:JSON.stringify({contentType:'visual_reference',classificationReason:'Mostly posing.',summary:'A Muay Thai knee drill.',answers:sampleAnswers,destinations:{coachlab:{suggested,reason:'A drill.'}}})}}]})})({job:{title:'Try this on the next sparring match'},transcript:'Step in and land the knee.'});
+ const drill=await reply(true);assert.equal(drill.skipReason,undefined);assert.equal(drill.summary,'A Muay Thai knee drill.');
+ assert.equal((await reply(false)).skipReason,'visual_reference');
 });

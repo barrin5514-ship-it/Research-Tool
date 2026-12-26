@@ -1,5 +1,6 @@
 // Dashboard view-model and DOM builders for the command-centre home screen.
 // Pure helpers stay free of the DOM so they can be unit tested with node --test.
+import {batchPercent} from './progress.mjs';
 import { collectNewIdeas, dashboardVideos, hasDeepSeekResult, shortSummary, spendingCards } from './result-view.mjs';
 import { matchedProjects, newestFirst } from './result-routing.mjs';
 import { thumbnailNode } from './thumbnail-view.mjs';
@@ -69,7 +70,8 @@ export function activityModel(state = {}) {
   const currentVideo = (state.videos || []).find((video) => video.status === 'running');
   const currentPost = posts.find((post) => post.label === 'Working on it');
   const title = currentVideo?.result?.title || currentVideo?.title || currentPost?.title || '';
-  const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  // While posts are being worked on, their own progress counts too, so the bar keeps moving.
+  const percent = running && queue.steps && queue.batchSize ? batchPercent(queue) : total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const minutesLeft = queue.estimatedSecondsLeft ? Math.max(1, Math.ceil(queue.estimatedSecondsLeft / 60)) : null;
   return {
     running,

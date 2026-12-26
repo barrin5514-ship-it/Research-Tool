@@ -75,11 +75,25 @@ test('posts are sent at a slow pace: a minute between posts, none after the last
   assert.deepEqual(x.waits, [MINUTE, MINUTE]);
 });
 
-test('hand-picked sends are paced the same way', async t => {
+test('hand-picked sends wait 20 seconds between posts, the same as the older references button', async t => {
   const x = await setup(t);
   await x.handoff.sendSelected(['One', 'Two'].map(code => { x.store.import([{ shortcode: code, url: url(code), title: code, collections: [] }]); return code; }));
   await x.handoff.finished;
-  assert.deepEqual(x.waits, [MINUTE]);
+  assert.deepEqual(x.waits, [20_000]);
+});
+
+test('posts picked while a send is running join the line, and show as on their way', async t => {
+  let x, seen;
+  const add = code => x.store.import([{ shortcode: code, url: url(code), title: code, collections: [] }]);
+  x = await setup(t, { codes: ['One'], acquire: async (job, options) => { if (job.code === 'One') { const reply = await x.handoff.sendSelected(['Two', 'One']); assert.match(reply.message, /Added 1 post /); seen = (await x.handoff.status()).sending; } return goodDownload(job, options); } });
+  add('One'); add('Two');
+  await x.handoff.sendSelected(['One']);
+  await x.handoff.finished;
+  assert.deepEqual(seen.sort(), ['One', 'Two']);
+  assert.deepEqual(x.statuses(), { One: 'Done', Two: 'Done' });
+  assert.match(x.handoff.settings().message, /2 of 2 sent/);
+  assert.equal(x.store.get('Two').sentTo.to, 'Personafy');
+  assert.deepEqual((await x.handoff.status()).sending, []);
 });
 
 // A post that Instagram lists as one video.
@@ -215,4 +229,40 @@ test('a temporary master-list problem that clears up is not reported at the end'
   await x.retry('all');
   assert.deepEqual(x.statuses(), { One: 'Done', Two: 'Done' });
   assert.doesNotMatch(x.handoff.settings().message, /master list/i);
+});
+
+test('posts picked during a batch wait in line, survive a restart, can be taken out, and go when the batch ends', async t => {
+  let busy = true;
+  const x = await setup(t, { codes: ['One', 'Two', 'Three'] });
+  x.handoff.isBusy = () => busy;
+  for (const code of ['One', 'Two', 'Three']) x.store.import([{ shortcode: code, url: url(code), title: code, collections: [] }]);
+  const reply = await x.handoff.sendSelected(['One', 'Two', 'Three']);
+  assert.match(reply.message, /^3 posts will go to Personafy when the current work finishes/);
+  assert.deepEqual((await x.handoff.status()).sending.sort(), ['One', 'Three', 'Two']);
+  assert.equal(await x.handoff.sendWaiting(), false, 'nothing starts while the batch runs');
+  assert.deepEqual(x.tried, []);
+  // The line is saved in the library, so a restart does not lose it.
+  assert.deepEqual(x.store.setting('personafy-waiting', []), ['One', 'Two', 'Three']);
+  x.handoff.takeOut('Three');
+  busy = false;
+  assert.equal(await x.handoff.sendWaiting(), true);
+  await x.handoff.finished;
+  assert.deepEqual(x.tried, ['One', 'Two']);
+  assert.equal(await x.handoff.sendWaiting(), false);
+  // Sending a post again that Personafy already has says so, also during a batch.
+  busy = true;
+  assert.match((await x.handoff.sendSelected(['One'])).message, /already has this post/);
+  assert.deepEqual((await x.handoff.status()).sending, []);
+});
+
+test('a waiting post that cannot start comes back with the reason instead of vanishing', async t => {
+  let busy = true;
+  const x = await setup(t, { codes: ['One'], browser: { requireCapture: async () => { throw Error('The browser helper is missing.'); } } });
+  x.handoff.isBusy = () => busy;
+  x.store.import([{ shortcode: 'One', url: url('One'), title: 'One', collections: [] }]);
+  await x.handoff.sendSelected(['One']);
+  busy = false;
+  await x.handoff.sendWaiting();
+  assert.deepEqual((await x.handoff.status()).sending, []);
+  assert.match(x.handoff.rows()[0].reason, /browser helper is missing/);
 });

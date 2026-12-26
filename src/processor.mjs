@@ -381,6 +381,8 @@ export async function processVideo(job, {
   analysisTurn=async()=>{},
   waitedMs=0,
   onTimings=()=>{},
+  // Told which step begins, for the progress bars.
+  onStep=()=>{},
   // Told whether the owner pressed Stop, so a stopped post goes back in the queue instead of counting as failed.
   stopped=()=>false,
   // Also delete the kept copy after a successful analysis (off for the local AI, whose kept files belong to the saved library).
@@ -393,6 +395,7 @@ export async function processVideo(job, {
   const timed = async (name, fn) => {
     const began = performance.now(), outer = inner;
     inner = 0;
+    onStep(name);
     try { return await fn(); }
     finally { const total = performance.now() - began; timings[name] = Math.round((timings[name] || 0) + total - inner); inner = outer + total; }
   };
@@ -548,6 +551,7 @@ export async function processVideo(job, {
     await timed('waiting',()=>analysisTurn());
     interruption(signal);
     const prepareBegan = performance.now();
+    onStep('prepare');
     attemptSignal = signals(signal, watchVideo || describeVideo ? ATTEMPT_MS + WATCH_MS : ATTEMPT_MS);
     // MediaRecorder's streaming WebM often has no duration header. Remux it
     // locally (without re-encoding) before the ordinary bounded media probe.
@@ -750,7 +754,7 @@ export async function processVideo(job, {
     for (const field of ['visualFindings', 'claims', 'recommendations']) {
       if (Array.isArray(analyzed[field])) result[field] = analyzed[field].slice(0, 100);
     }
-    for(const field of ['validationWarnings','savedAnswerDetails','inputWarnings','sorting','needsReview'])if(analyzed[field])result[field]=analyzed[field];
+    for(const field of ['validationWarnings','savedAnswerDetails','inputWarnings','sorting','needsReview',/* Where DeepSeek says the post belongs: CoachLab or Personafy. */'destinations','topic'])if(analyzed[field])result[field]=analyzed[field];
     if(analyzed.analysisKey)result.analysisKey=analyzed.analysisKey;
     if(analyzed.reused)result.reused=true;
     if(normalizeRecipe(analyzed.recipe))result.recipe=normalizeRecipe(analyzed.recipe);

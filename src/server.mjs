@@ -29,7 +29,8 @@ import {createBrowserFallback} from './browser-fallback.mjs';
 import {ClaimCheck} from './claim-check.mjs';
 import {fetchShoppingImage,braveKey} from './brave.mjs';
 import {BraveQuota,unlimitedQuota} from './brave-quota.mjs';
-import {sendToCoachLab} from './coachlab.mjs';
+import {CoachlabSender} from './coachlab-auto.mjs';
+import {isFightPost} from '../public/destinations.mjs';
 import {DRAFT_PROFILES} from './project-drafts.mjs';
 import {enrichPosts} from './post-enrichment.mjs';
 import {createStaticResolver} from './static-files.mjs';
@@ -47,7 +48,7 @@ async function readJson(req) {
   for await (const chunk of req) { length += chunk.length; if (length > MAX_BODY) { const error = new Error('These files are too large to upload together. Choose fewer files under 25 MB each.'); error.status = 413; throw error; } chunks.push(chunk); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid JSON request'); }
 }
-export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={},deepseekKey=process.env.DEEPSEEK_API_KEY,deepseekFetch=fetch}) {
+export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={},deepseekKey=process.env.DEEPSEEK_API_KEY,deepseekFetch=fetch,coachlabSettings={}}) {
   // Paid actions work whenever this session has a DeepSeek key, including when batches use the local AI (25 Dec 2026).
   // Without one they say so straight away, instead of showing a price and then failing. Every action still asks before it spends.
   const deepseekReady=researchProvider==='deepseek'||Boolean(deepseekKey?.trim());
@@ -80,8 +81,13 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
     store.recordDestinationFeedback({ videoId: id, destination, action: 'sent', reason: suggestion?.reason || '', example: ((video.result?.title || video.title || '') + ' — ' + String(video.result?.summary || '')).slice(0, 480) });
   };
   const csrf = randomBytes(32).toString('hex');
-  const coachlabUrl = (process.env.COACHLAB_URL || '').trim();
-  const coachlabToken = (process.env.COACHLAB_IMPORT_TOKEN || '').trim();
+  const coachlab=new CoachlabSender({store,remember:id=>rememberDestination(id,'coachlab'),url:(process.env.COACHLAB_URL||'').trim(),token:(process.env.COACHLAB_IMPORT_TOKEN||'').trim(),ownerEmail:process.env.COACHLAB_IMPORT_OWNER_EMAIL,...coachlabSettings});
+  // Posts picked for Personafy during a batch start by themselves when it ends.
+  let waitingRun=Promise.resolve();
+  const waitingTimer=setInterval(()=>{if(!sync.running&&!wishlist.running)waitingRun=referenceHandoff.sendWaiting().catch(()=>false);},10000);waitingTimer.unref();
+  let coachlabRun=Promise.resolve();
+  // Once a minute, so a post leaves soon after its analysis is saved. The automatic send can be switched off on the page.
+  const coachlabTimer=setInterval(()=>{coachlabRun=coachlab.tick().catch(()=>0);},60000);coachlabTimer.unref();
   const server = createServer(async (req,res) => {
     const origin = `http://127.0.0.1:${server.address()?.port || port}`;
     const send = (status,body,type='application/json; charset=utf-8') => {
@@ -96,7 +102,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(req.method==='GET'&&path.startsWith('/api/thumbnails/')){try{return send(200,await readThumbnail(thumbnailRoot,path.slice('/api/thumbnails/'.length)),'image/jpeg');}catch{return send(404,{error:'Thumbnail unavailable'});}}
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
-      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:Boolean(coachlabUrl&&coachlabToken),sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
+      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:coachlab.configured,auto:coachlab.auto,sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
         limitations:['Choose up to 25 videos. The next video downloads while the current one is analyzed; Instagram requests stay 20 seconds apart.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
@@ -153,6 +159,15 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         store.recordDestinationFeedback({videoId:video.id,destination,action,reason:suggestion?.reason||'',example:((video.result?.title||video.title||'')+' — '+String(video.result?.summary||'')).slice(0,480)});
         return send(200,{message:'Correction saved. Future analyses will use it as an example.'});
       }
+      if(path==='/api/sent/back'||path==='/api/sent/hide'){
+        const video=store.get(body.id);if(!video)throw Error('Post not found.');
+        if(path==='/api/sent/hide'){store.setSentChoice(video.id,'hide');return send(200,{message:'Hidden. Find it under Sent posts.'});}
+        referenceHandoff.takeOut(video.id);store.setSentChoice(video.id,'back');
+        // Without this, a fighting post would be sent to CoachLab again a minute later.
+        if(isFightPost(video,store.projects()))store.recordDestinationFeedback({videoId:video.id,destination:'coachlab',action:'not_coachlab',reason:'Brought back by the owner.',example:(video.result?.title||video.title||'').slice(0,480)});
+        return send(200,{message:'The post is back in the Research Agent. The copy that was sent stays where it is.'});
+      }
+      if(path==='/api/coachlab/settings'){coachlab.setAuto(body.auto);return send(200,{message:body.auto?'Fighting and workout posts now go to CoachLab by themselves.':'Automatic sending to CoachLab is off.'});}
       // The page shows the count first; a run starts only from the confirming press.
       if(path==='/api/reference-handoff/older'){if(body.confirmed!==true)throw Error('Check the number of older posts, then confirm.');if(sync.running||wishlist.running)throw Error('Wait for the current sync or price check to finish.');return send(200,await referenceHandoff.sendOlder());}
       if(path==='/api/reference-handoff/retry'){if(sync.running||wishlist.running)throw Error('Wait for current sync or price checks to finish.');return send(200,await referenceHandoff.retry(body.id));}
@@ -194,27 +209,11 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if (path === '/api/retry') {if(queue.active.has(body.id))throw Error('Wait for this post to finish.');store.retry(body.id);return send(200,{ok:true});}
       if (path === '/api/review') {store.review(body.id,body.status);return send(200,{ok:true});}
       if (path === '/api/shutdown' && onShutdown) {send(200,{ok:true});setImmediate(()=>onShutdown());return;}
-      if(path==='/api/coachlab/send'){
-        if(!coachlabUrl||!coachlabToken)throw Error('CoachLab is not configured on this server (COACHLAB_URL and COACHLAB_IMPORT_TOKEN).');
-        const ids=Array.isArray(body.ids)?body.ids:[body.id];
-        if(!ids.length||ids.length>50)throw Error('Choose at least one post to send.');
-        const mma=store.projects().find(p=>p.name==='Martial Arts and Fitness');
-        if(!mma)throw Error('The Martial Arts and Fitness project is not available.');
-        const results=[];let sent=0;
-        for(const id of ids){
-          const video=store.get(id);
-          const matched=video?.result?.recommendations?.some(r=>r.project===mma.name||r.projectId===mma.id);
-          if(!video||!matched){results.push({id,status:'skipped',reason:'Not matched to Martial Arts and Fitness.'});continue;}
-          const post={title:video.result?.title||video.title,url:video.url,summary:video.result?.summary||'',transcript:video.result?.transcript||''};
-          try{const outcome=await sendToCoachLab({post,baseUrl:coachlabUrl,token:coachlabToken});store.recordCoachlabSend(id,post.url,'sent','');rememberDestination(id,'coachlab');sent++;results.push({id,status:outcome.duplicate?'duplicate':'sent'});}
-          catch(error){store.recordCoachlabSend(id,post.url,'failed',error.message);results.push({id,status:'failed',reason:error.message});}
-        }
-        return send(200,{sent,results,message:`Sent ${sent} post${sent===1?'':'s'} to CoachLab. Nothing is auto-sent; only posts you pick are sent.`});
-      }
+      if(path==='/api/coachlab/send')return send(200,await coachlab.send(Array.isArray(body.ids)?body.ids:[body.id]));
       return send(404,{error:'Not found'});
     } catch(e) { return send(e.status || 400,{error:e.message || 'Request failed'}); }
   });
-  server.maintenanceClose=async()=>{clearInterval(timer);referenceHandoff.stop();await maintenance;await referenceHandoff.finished;};
+  server.maintenanceClose=async()=>{clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
   server.on('close',()=>clearInterval(timer));
   return server;
 }
@@ -301,7 +300,9 @@ export async function start() {
     const combinations=new ProjectCombinations({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting||rechecks.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const balanceTracker=createBalanceTracker({apiKey:deepseekKey,file:join(data,'deepseek-balance.json')});
     let close;
-    server = createApp({deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:braveKey(),braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
+    // The launcher starts the tool without the .env file, so these are read here, the same private way as the other keys.
+    const pick=name=>(process.env[name]||settings[name]||'').trim(),coachlabSettings=offline?{url:'',token:''}:{url:pick('COACHLAB_URL'),token:pick('COACHLAB_IMPORT_TOKEN'),ownerEmail:pick('COACHLAB_IMPORT_OWNER_EMAIL')};
+    server = createApp({deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:offline?'':braveKey({...settings,...process.env}),coachlabSettings,braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
     await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
     console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, one download and one analysis at a time. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
     let closing=false;

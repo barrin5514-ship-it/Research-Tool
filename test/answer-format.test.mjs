@@ -8,10 +8,12 @@ test('direct model bullets and all longer explanations survive unchanged',()=>{
  assert.deepEqual(normalizeAnswers(answers),answers);assert.deepEqual(answerSections({result:{answers}}),answers);
  assert.deepEqual(resultAnswers({result:{answers}}),Object.fromEntries(Object.entries(answers).map(([key,value])=>[key,value.explanation])));
 });
-test('bullet limits reject paragraphs, 15 words, multiple sentences and common jargon',()=>{
- assert.equal(validBullet(Array(14).fill('word').join(' ')),true);assert.equal(validBullet(Array(15).fill('word').join(' ')),false);
- for(const value of ['First sentence. Second sentence.','Use the API pipeline.','First line\nSecond line',''])assert.equal(validBullet(value),false);
- for(const count of [1,4]){const value=sample();value.what.bullets=Array(count).fill('One short sentence.');assert.equal(normalizeAnswers(value),undefined);}
+test('a wordy bullet or a technical word no longer hides all three answers; paragraphs still do not count',()=>{
+ for(const value of [Array(30).fill('word').join(' '),'Developers can use an API to add models.','It has GPT 5. Claude too.'])assert.equal(validBullet(value),true);
+ for(const value of [Array(31).fill('word').join(' '),'First line\nSecond line',''])assert.equal(validBullet(value),false);
+ // An older result, whose answers were set aside, shows them without a new paid call.
+ const saved=sample();saved.what.bullets=['Developers can use an API to add models to apps.'];assert.deepEqual(answerSections({result:{summary:'x',savedAnswerDetails:saved}}),saved);
+ for(const count of [0,6]){const value=sample();value.what.bullets=Array(count).fill('One short sentence.');assert.equal(normalizeAnswers(value),undefined);}
  const missing=sample();delete missing.next.explanation;assert.equal(normalizeAnswers(missing),undefined);
 });
 test('older saved records keep their full paragraphs without inventing model-written bullets',()=>{

@@ -27,7 +27,7 @@ async function setup(t){
     readMetadata:async()=>assert.fail('The page was already read.'),
     nativeExtract:async({audioPath,frames})=>{seen.native.push([Boolean(audioPath),frames.length]);return {transcript:audioPath?'(upbeat music)':null,ocr:frames.map(()=>({text:'READ TEXT',timeSeconds:1})),warnings:[],timings:{}};},
     describeVideo:async input=>{seen.described.push(input);return NOTES;},
-    analyze:async input=>{seen.analyzed.push(input);return {summary:'Sorted.',provenance:{provider:'deepseek'}};}};
+    analyze:async input=>{seen.analyzed.push(input);return {summary:'Sorted.',destinations:{coachlab:{suggested:true,reason:'A drill.'}},provenance:{provider:'deepseek'}};}};
   return {root,picture,clip,seen,options};
 }
 const job=(id='one')=>({id,url:'https://www.instagram.com/p/'+id+'/',title:'Instagram post',collections:[]});
@@ -35,6 +35,8 @@ const job=(id='one')=>({id,url:'https://www.instagram.com/p/'+id+'/',title:'Inst
 test('a slideshow is analyzed: every item is seen, its caption is kept, and its files are cleaned up',async t=>{
   const x=await setup(t),out=await processVideo(job(),x.options);
   assert.equal(out.status,'needs_analysis');assert.equal(out.result.summary,'Sorted.');assert.equal(out.result.caption,'Real caption');
+  // Where the post belongs used to be thrown away here, so nothing was ever suggested for CoachLab or Personafy.
+  assert.equal(out.result.destinations.coachlab.suggested,true);
   assert.equal(out.result.extraction.slides,3);assert.ok(out.result.thumbnail);
   assert.deepEqual(x.seen.described[0].frames.map(f=>f.label),['Item 1 of 3','Item 2 of 3 (video)','Item 3 of 3']);
   assert.equal(x.seen.analyzed[0].videoNotes.backup,true);assert.equal(out.result.transcript,null);

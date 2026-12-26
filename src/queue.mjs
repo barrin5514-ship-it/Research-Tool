@@ -1,3 +1,4 @@
+import {nextStep} from '../public/progress.mjs';
 export class ResearchQueue {
   constructor(store, processor, { concurrency = 1, readyInput = null, minIntervalMs = 1500, now = Date.now } = {}) {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 2) throw new Error('Concurrency must be 1 or 2: one download and one analysis');
@@ -6,7 +7,7 @@ export class ResearchQueue {
     // One analysis at a time. A video that finished downloading early waits here for its turn.
     this.analysing=false;this.turns=[];
     this.store = store; this.processor = processor; this.concurrency = concurrency;
-    this.minIntervalMs = minIntervalMs; this.now = now; this.active = new Map(); this.ids = new Set();
+    this.minIntervalMs = minIntervalMs; this.now = now; this.active = new Map(); this.steps = new Map(); this.ids = new Set();
     this.running = false; this.lastStarted = -Infinity; this.pausedUntil = 0;
   }
   start(limit = 10, allowedIds) {
@@ -65,7 +66,8 @@ export class ResearchQueue {
       let endTurn=()=>{};
       const controller = new AbortController();
       this.active.set(job.id, controller);
-      Promise.resolve().then(() => this.processor(job,controller.signal,{ready,acquired,waitedMs,analysisTurn:async()=>{endTurn=await this.analysisTurn();}}))
+      this.steps.set(job.id,nextStep(null,'waiting',now));
+      Promise.resolve().then(() => this.processor(job,controller.signal,{ready,acquired,waitedMs,onStep:name=>{if(this.active.get(job.id)===controller)this.steps.set(job.id,nextStep(this.steps.get(job.id),name,this.now()));},analysisTurn:async()=>{endTurn=await this.analysisTurn();}}))
         .then(result => {
           if(controller.signal.aborted){this.store.interrupt(job.id,this.now());return;}
           const latest=this.store.get(job.id);
@@ -93,7 +95,7 @@ export class ResearchQueue {
         }).finally(() => {
           acquired();endTurn();
           this.durations.push(this.now()-began);
-          this.active.delete(job.id);
+          this.active.delete(job.id);this.steps.delete(job.id);
           if(this.running)this.tick();
           else if(!this.active.size)this.onIdle?.();
         });
@@ -104,5 +106,5 @@ export class ResearchQueue {
   }
   pause(reason) { if(reason)this.reason=reason;this.running = false; if (this.timer) clearInterval(this.timer); this.timer = undefined;for(const turn of this.turns.splice(0))turn.refuse();if(!this.active.size)this.onIdle?.(); }
   async stop() { this.pause(); for (const controller of this.active.values()) controller.abort(); while (this.active.size) await new Promise(r => setTimeout(r, 20)); }
-  status() { return { running: this.running, active: this.active.size, batchSize: this.ids.size, concurrency: this.concurrency, maxBatch: 25, done:this.finished?.size||0, estimatedSecondsLeft:this.running?Math.ceil(((this.ids.size-(this.finished?.size||0))*/* Videos overlap, so the time per finished video is used, not each video's own length. */(this.durations?.length?(this.now()-this.startedAt)/this.durations.length:120)+Math.max(0,[...this.ids].filter(id=>!this.readyIds.has(id)&&!this.finished.has(id)).length-1)*this.minIntervalMs)/1000):0, etaIsEstimate:true, stopReason:this.reason||null }; }
+  status() { return { running: this.running, active: this.active.size, steps: Object.fromEntries(this.steps), batchSize: this.ids.size, concurrency: this.concurrency, maxBatch: 25, done:this.finished?.size||0, estimatedSecondsLeft:this.running?Math.ceil(((this.ids.size-(this.finished?.size||0))*/* Videos overlap, so the time per finished video is used, not each video's own length. */(this.durations?.length?(this.now()-this.startedAt)/this.durations.length:120)+Math.max(0,[...this.ids].filter(id=>!this.readyIds.has(id)&&!this.finished.has(id)).length-1)*this.minIntervalMs)/1000):0, etaIsEstimate:true, stopReason:this.reason||null }; }
 }

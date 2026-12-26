@@ -937,3 +937,19 @@ html[data-theme="dark"] button:disabled {
 .handoff-off { overflow-wrap: anywhere; }
 .older-references { margin: 14px 0; }
 #older-references-confirm { margin-top: 10px; }
+
+/* Live progress card: stays in the corner on every page while something is being analyzed or sent. */
+#live-progress { position: fixed; right: 18px; bottom: 18px; z-index: 60; width: min(360px, calc(100vw - 36px)); max-height: 60vh; overflow: auto; padding: 12px 14px; border-radius: 14px; background: #0b1024; border: 1px solid rgba(120, 150, 255, .35); box-shadow: 0 14px 40px rgba(0, 0, 0, .5); color: #dfe6ff; }
+#live-progress > summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #dfe6ff; overflow-wrap: anywhere; }
+.live-row { padding-top: 10px; }
+.live-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.live-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-percent { font-variant-numeric: tabular-nums; color: #b9c4e6; }
+.live-row p { margin: 3px 0 0 24px; color: #b9c4e6; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-row .progress { margin: 6px 0 0 24px; }
+.live-mark { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 92, 200, .22); border-top-color: var(--pink); animation: spin 1s linear infinite; }
+.live-row.is-done .live-mark { animation: none; border: 0; }
+.live-row.is-done .live-mark::before { content: '✓'; display: block; line-height: 16px; text-align: center; font-weight: 700; color: #3ee6b0; }
+.live-row.is-done .progress-fill { background: #3ee6b0; box-shadow: none; }
+.live-row.is-open-ended .progress-fill { opacity: .45; animation: pulseDot 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .live-mark, .live-row.is-open-ended .progress-fill { animation: none; } }

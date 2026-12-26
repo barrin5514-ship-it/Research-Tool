@@ -56,7 +56,7 @@ export class ReferenceHandoff{
  async restoreMissing(){let restored=0;this.repairable=new Set();for(const record of this.rows()){if(record.status!=='Incomplete'||record.reason!==MISSING_COPY)continue;const candidate={...record,status:'Done',complete:true,reason:null};if(!await this.good(candidate,{probe:true,anyIndexStatus:true,fresh:true}))continue;/* The post's own index.json is written first; only if that works is the post Done again (Codex review of e4911cf). */try{const folder=await safeDirectory(join(this.root,candidate.code));await this.writePostIndex(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:candidate.code,sourceUrl:candidate.url,...candidate});}catch{this.repairable.add(candidate.code);continue;}this.repairable.delete(candidate.code);this.save(candidate);restored++;}return restored;}
  // Reference posts in the library that were never sent, so the page can offer them.
  waiting(){const recorded=new Set(this.rows().map(r=>r.code));return this.olderPosts().map(p=>p.code).filter(code=>!recorded.has(code));}
- async status(){if(!this.running&&(await this.restoreMissing().catch(()=>0)||await this.outOfOrder()))await this.index().catch(()=>{});const rows=[],known=this.handledCodes();let changed=false;for(const original of this.rows().filter(r=>r.status==='Done'||r.manual||!known.has(r.code))){let record=original;if(!this.running&&record.status==='Done'&&!await this.good(record,{probe:false})){record={...record,status:'Incomplete',complete:false,automaticRetryUsed:false,reason:MISSING_COPY};this.save(record);changed=true;try{const folder=await safeDirectory(join(this.root,record.code));await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,...record});}catch{}}rows.push(record);}if(changed)await this.index().catch(()=>{});const settings=this.settings();return {...settings,running:this.running,root:this.root,sent:rows.filter(r=>r.status==='Done').length,failed:rows.filter(r=>r.status==='Failed').length,incomplete:rows.filter(r=>r.status==='Incomplete').length,items:rows,waiting:this.waiting(),older:this.olderCount(),offReason:settings.enabled?null:settings.offReason||'It has not been switched on yet.',audit:this.store.setting('personafy-reference-audit-summary',null)};}
+ async status(){if(!this.running&&(await this.restoreMissing().catch(()=>0)||await this.outOfOrder()))await this.index().catch(()=>{});const rows=[],known=this.handledCodes();let changed=false;for(const original of this.rows().filter(r=>r.status==='Done'||r.manual||!known.has(r.code))){let record=original;if(!this.running&&record.status==='Done'&&!await this.good(record,{probe:false})){record={...record,status:'Incomplete',complete:false,automaticRetryUsed:false,reason:MISSING_COPY};this.save(record);changed=true;try{const folder=await safeDirectory(join(this.root,record.code));await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,...record});}catch{}}rows.push(record);}if(changed)await this.index().catch(()=>{});const settings=this.settings();return {...settings,running:this.running,progress:this.running?this.progress||null:null,/* Picked by the owner and still on their way. */sending:[...new Set([...this.queued(),...rows.filter(r=>this.running&&this.sending?.has(r.code)&&r.status!=='Failed').map(r=>r.code)])],queued:this.queued(),root:this.root,sent:rows.filter(r=>r.status==='Done').length,failed:rows.filter(r=>r.status==='Failed').length,incomplete:rows.filter(r=>r.status==='Incomplete').length,items:rows,waiting:this.waiting(),older:this.olderCount(),offReason:settings.enabled?null:settings.offReason||'It has not been switched on yet.',audit:this.store.setting('personafy-reference-audit-summary',null)};}
  // True when the master list on disk is not in today's newest-first order (an index.json written before 20 Dec 2026 is sorted by post code). It is
  // then rewritten once, even when every post is healthy (Codex review of 802b0bc). A missing or unreadable list is left to the normal paths.
  async outOfOrder(){try{const master=JSON.parse(await readFile(join(this.root,'index.json'),'utf8'));const onDisk=(master.posts||[]).map(p=>p.postCode),wanted=(await this.masterPosts()).map(p=>p.postCode);return onDisk.length!==wanted.length||onDisk.some((code,i)=>code!==wanted[i]);}catch(error){/* A missing list is rebuilt when posts are recorded (Codex audit, 20 Dec 2026); an unreadable one is still left alone. */return error?.code==='ENOENT'&&this.rows().length>0;}}
@@ -108,29 +108,44 @@ export class ReferenceHandoff{
    if(error?.code==='BROWSER_BUSY')error.handoffStop=true;
    record.status=record.files?.length?'Incomplete':'Failed';record.complete=false;record.reason=handoffReason(error);this.save(record);if(folder)await atomicJSON(join(folder,'index.json'),{schemaVersion:HANDOFF_SCHEMA_VERSION,postCode:record.code,sourceUrl:record.url,caption:record.caption||'',postedAt:record.postedAt||null,...record}).catch(()=>{});if(error.handoffStop)throw error;if(error.safetyStop){this.configure(false,undefined,record.reason);const setting=this.store.setting('saved-sync',{});this.store.setSetting('saved-sync',{...setting,enabled:false,message:record.reason});}await this.index().catch(()=>{});if(error.safetyStop)throw error;
  }finally{if(temporary){try{for(const name of await readdir(temporary)){const path=join(temporary,name),info=await lstat(path);if(info.isFile()&&!info.isSymbolicLink())await unlink(path);}const {rmdir}=await import('node:fs/promises');await rmdir(temporary);}catch{}}}}
- async sync(){if(!this.active()||this.running||this.isBusy())return;this.running=true;this.cache.clear();try{await this.browser?.requireCapture?.();await safeDirectory(this.root,{create:true});await this.adoptFromDisk();for(const row of this.rows())if(row.status==='Done'&&!await this.good(row))this.save({...row,status:'Incomplete',complete:false,automaticRetryUsed:false,reason:MISSING_COPY});if(await this.restoreMissing())await this.index();const known=await this.personafy();const retries=this.rows().filter(r=>!known.has(r.code)&&!this.repairable.has(r.code)&&['Failed','Incomplete'].includes(r.status)&&!r.automaticRetryUsed).slice(0,30);const handled=new Set([...known,...this.repairable]);const recorded=new Set(this.rows().map(r=>r.code));/* Older posts come from the library, so this scan only looks for new ones and stops at a reference post the library already has. */const inLibrary=new Set(this.store.db.prepare("SELECT DISTINCT video_id AS code FROM memberships WHERE lower(trim(name))='reference'").all().map(r=>r.code));const found=retries.length<30?await this.browser.collectSaved({collection:'reference',limit:30-retries.length,known:id=>handled.has(id)||inLibrary.has(id)&&!recorded.has(id),/* Posts this hand-off already recorded are read past, not a stop: posts sent by hand sit above older ones that were never sent (25 Dec 2026). */skip:id=>recorded.has(id),active:()=>this.active()}):{items:[]};if(!this.active())return;const items=[...(found.items||[]),...(found.handledPost?[found.handledPost]:[])];this.store.import(items.map(p=>({...p,collections:['reference']})));/* A post saved but never tried (an early stop) is a first try, not its automatic retry (Codex review of ff38c42). */const jobs=[...retries.map(record=>({record,automatic:(record.attempts||0)>0}))];for(const item of found.items||[]){const old=this.rows().find(r=>r.code===item.shortcode);if(handled.has(item.shortcode)||old||jobs.some(j=>j.record.code===item.shortcode))continue;const record={code:item.shortcode,url:item.originalUrl||item.url,status:'Incomplete',reason:'Not tried yet. The next check sends it.',automaticRetryUsed:false,attempts:0,files:[]};this.save(record);jobs.push({record,automatic:false});}
+ async sync(){if(!this.active()||this.running||this.isBusy())return;this.running=true;this.progress=null;this.cache.clear();try{await this.browser?.requireCapture?.();await safeDirectory(this.root,{create:true});await this.adoptFromDisk();for(const row of this.rows())if(row.status==='Done'&&!await this.good(row))this.save({...row,status:'Incomplete',complete:false,automaticRetryUsed:false,reason:MISSING_COPY});if(await this.restoreMissing())await this.index();const known=await this.personafy();const retries=this.rows().filter(r=>!known.has(r.code)&&!this.repairable.has(r.code)&&['Failed','Incomplete'].includes(r.status)&&!r.automaticRetryUsed).slice(0,30);const handled=new Set([...known,...this.repairable]);const recorded=new Set(this.rows().map(r=>r.code));/* Older posts come from the library, so this scan only looks for new ones and stops at a reference post the library already has. */const inLibrary=new Set(this.store.db.prepare("SELECT DISTINCT video_id AS code FROM memberships WHERE lower(trim(name))='reference'").all().map(r=>r.code));const found=retries.length<30?await this.browser.collectSaved({collection:'reference',limit:30-retries.length,known:id=>handled.has(id)||inLibrary.has(id)&&!recorded.has(id),/* Posts this hand-off already recorded are read past, not a stop: posts sent by hand sit above older ones that were never sent (25 Dec 2026). */skip:id=>recorded.has(id),active:()=>this.active()}):{items:[]};if(!this.active())return;const items=[...(found.items||[]),...(found.handledPost?[found.handledPost]:[])];this.store.import(items.map(p=>({...p,collections:['reference']})));/* A post saved but never tried (an early stop) is a first try, not its automatic retry (Codex review of ff38c42). */const jobs=[...retries.map(record=>({record,automatic:(record.attempts||0)>0}))];for(const item of found.items||[]){const old=this.rows().find(r=>r.code===item.shortcode);if(handled.has(item.shortcode)||old||jobs.some(j=>j.record.code===item.shortcode))continue;const record={code:item.shortcode,url:item.originalUrl||item.url,status:'Incomplete',reason:'Not tried yet. The next check sends it.',automaticRetryUsed:false,attempts:0,files:[]};this.save(record);jobs.push({record,automatic:false});}
  /* Older posts fill the places left, if the owner turned that on. */
  if(this.settings().backfill&&jobs.length<30&&this.active()){const chosen=new Set(jobs.map(j=>j.record.code)),recordedNow=new Set(this.rows().map(r=>r.code));for(const post of this.olderPosts().filter(p=>!chosen.has(p.code)&&!recordedNow.has(p.code)).slice(0,30-jobs.length)){const record={code:post.code,url:post.url,status:'Incomplete',automaticRetryUsed:false,attempts:0,files:[],backfill:true};this.save(record);jobs.push({record,automatic:false});}}
- /* Like Send and Retry, an automatic check stops after three posts in a row save nothing (Codex audit, 20 Dec 2026). */let empty=0,careful=null;const batch=jobs.slice(0,30);for(const [index,job] of batch.entries()){if(index&&this.active())await this.wait(HANDOFF_GAP_MS);if(!this.active())break;await this.attempt(job.record,{automatic:job.automatic});empty=this.rows().find(r=>r.code===job.record.code)?.status==='Failed'?empty+1:0;if(empty>=MAX_EMPTY_IN_A_ROW&&index<batch.length-1){careful='Three posts in a row saved nothing, so the tool stopped to be careful. Check Instagram in the research browser.';break;}}this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:new Date(this.now()).toISOString(),message:(careful||'Reference check finished. No research calls were made.')+unreadableNote(found.unreadable)});await this.index();this.store.logCheck('reference-handoff',{posts:jobs.length,message:'Reference check completed.'});
+ /* Like Send and Retry, an automatic check stops after three posts in a row save nothing (Codex audit, 20 Dec 2026). */let empty=0,careful=null;const batch=jobs.slice(0,30);for(const [index,job] of batch.entries()){if(index&&this.active()){this.progress={tried:index,total:batch.length,code:null,since:this.now()};await this.wait(HANDOFF_GAP_MS);}if(!this.active())break;this.progress={tried:index,total:batch.length,code:job.record.code,since:this.now()};await this.attempt(job.record,{automatic:job.automatic});empty=this.rows().find(r=>r.code===job.record.code)?.status==='Failed'?empty+1:0;if(empty>=MAX_EMPTY_IN_A_ROW&&index<batch.length-1){careful='Three posts in a row saved nothing, so the tool stopped to be careful. Check Instagram in the research browser.';break;}}this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:new Date(this.now()).toISOString(),message:(careful||'Reference check finished. No research calls were made.')+unreadableNote(found.unreadable)});await this.index();this.store.logCheck('reference-handoff',{posts:jobs.length,message:'Reference check completed.'});
  }catch(error){const missing=error?.dependencyMissing?error.message:null;/* The real reason is kept, in plain words and without file paths (Codex audit, 20 Dec 2026). */const reason=missing||stopReason(error);const finished=new Date(this.now()).toISOString();
   /* Only a login or security warning from Instagram switches anything off (owner, 25 Dec 2026). Any other problem ends this check only, and the next one runs as usual. */
   if(error?.safetyStop){this.configure(false,undefined,reason);this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:finished,message:'Reference hand-off stopped: '+reason+' Turn it on again after checking.'});const setting=this.store.setting('saved-sync',{});this.store.setSetting('saved-sync',{...setting,enabled:false,message:'Auto-sync stopped because the reference hand-off needs attention: '+reason});}
   else this.store.setSetting('reference-handoff',{...this.settings(),lastSynced:finished,message:'The last check could not finish: '+reason+(this.settings().enabled?' The hand-off is still on and tries again at the next check.':'')});
   this.store.logCheck('reference-handoff',{message:'Reference check stopped safely: '+reason});}finally{this.running=false;/* Stop applies to this run only; the next scheduled check runs normally (Codex audit, 20 Dec 2026). The caller reads stopping before this. */this.stopped=this.stopping;this.stopping=false;}}
+ queued(){return this.store.setting('personafy-waiting',[]);}
+ takeOut(id){this.store.setSetting('personafy-waiting',this.queued().filter(code=>code!==id));}
+ // Called every few seconds. Starts the saved line once nothing else is running.
+ async sendWaiting(){
+  if(this.running||this.isBusy()||!this.queued().length)return false;
+  const ids=this.queued().slice(0,25);
+  try{await this.sendSelected(ids);}
+  catch(error){for(const code of ids){const row=this.rows().find(r=>r.code===code),video=this.store.get(code);if(video)this.save({attempts:0,files:[],caption:video.title,postedAt:null,...row,code,url:video.url,status:'Incomplete',manual:true,automaticRetryUsed:true,reason:handoffReason(error)});}}
+  this.store.setSetting('personafy-waiting',this.queued().filter(code=>!ids.includes(code)));
+  return true;
+ }
  stop(){this.stopping=true;}
  // Saves the one-line progress message the dashboard shows above the hand-off list.
  say(message){this.store.setSetting('reference-handoff',{...this.settings(),message});}
  // Sends posts one at a time at a slow pace, and keeps count so the result can be reported.
  async runPosts(records,{label,manual=false,skip=()=>null,gapMs=HANDOFF_GAP_MS}){
-  const total=records.length;let tried=0,sent=0,empty=0,stopped=null,started=false;this.indexProblem=null;
+  // Posts can join while this runs, so the total is counted again each time.
+  const show=(code=null)=>{this.progress={tried,total:records.length,code,since:this.now()};};
+  let total=records.length,tried=0,sent=0,empty=0,stopped=null,started=false;this.indexProblem=null;
   const halted=()=>manual?this.stopping:!this.active();
   for(const [index,record] of records.entries()){
+   total=records.length;
    if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}
    const skipReason=skip(record);
    if(skipReason){this.save({...record,reason:skipReason});continue;}
-   if(started){await this.wait(gapMs);if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}}
+   if(started){show();await this.wait(gapMs);if(halted()){stopped='Stop was pressed, or the hand-off was turned off.';break;}}
    started=true;this.say(label+' post '+(index+1)+' of '+total+'. '+(gapMs===HANDOFF_GAP_MS?'One post a minute':gapMs/1000+' seconds between posts')+'; no AI calls.');
    const current=()=>this.rows().find(row=>row.code===record.code);
+   show(record.code);
    try{await this.attempt(record,{manual});}catch(error){tried++;if(error.safetyStop||error.handoffStop){stopped=current()?.reason||handoffReason(error);break;}throw error;}
    tried++;
    const status=current()?.status;
@@ -148,25 +163,44 @@ export class ReferenceHandoff{
  }
  // Copies chosen posts into the same hand-off folder without turning on auto-sync.
  async sendSelected(ids){
-  if(this.running||this.isBusy())throw Error('Wait for the current work to finish.');
+  // More posts picked while a hand-picked send is running simply join the line.
+  const joining=this.running&&this.line&&!this.stopping;
   if(!Array.isArray(ids)||!ids.length||ids.length>25)throw Error('Choose between 1 and 25 posts.');
   const unique=[...new Set(ids.filter(id=>typeof id==='string'&&POST_CODE.test(id)))];
   if(!unique.length)throw Error('Choose at least one post.');
   const videos=unique.map(id=>this.store.get(id)).filter(Boolean);
   if(!videos.length)throw Error('Those posts are no longer in the library.');
+  // The owner sends these again, so an earlier "Bring back" no longer counts.
+  for(const video of videos)this.store.setSentChoice(video.id,null);
+  const record=video=>{const existing=this.rows().find(row=>row.code===video.id);return {...(existing||{}),code:video.id,url:video.url,status:'Incomplete',automaticRetryUsed:true,manual:true,attempts:existing?.attempts||0,files:existing?.files||[],caption:video.result?.title||video.title,postedAt:existing?.postedAt||null};};
+  const needed=video=>this.rows().find(row=>row.code===video.id)?.status!=='Done'&&!this.repairable.has(video.id);
+  // A batch or another send is running: these wait in a saved line and start by themselves afterwards (sendWaiting).
+  if(!joining&&(this.running||this.isBusy())){
+   const later=videos.filter(needed).map(video=>video.id),count=later.length;
+   if(!count)return {message:'Personafy already has '+(videos.length===1?'this post':'these posts')+'. Find '+(videos.length===1?'it':'them')+' under Sent posts.'};
+   this.store.setSetting('personafy-waiting',[...new Set([...this.queued(),...later])]);
+   return {message:count+' post'+(count===1?'':'s')+' will go to Personafy when the current work finishes. No AI calls.'};
+  }
+  if(joining){
+   const added=videos.filter(video=>!this.sending.has(video.id)&&needed(video));
+   for(const video of added){this.sending.add(video.id);const next=record(video);this.save({...next,reason:'Waiting for its turn.'});this.line.push(next);}
+   return {message:'Added '+added.length+' post'+(added.length===1?'':'s')+' to the Personafy line. No AI calls.'};
+  }
   // A new hand-picked send clears an earlier Stop press.
-  this.running=true;this.stopping=false;
+  this.sending=new Set(videos.map(video=>video.id));
+  this.running=true;this.progress=null;this.stopping=false;
   // If the browser helpers are missing, say so now rather than queueing sends that cannot work.
   try{await this.browser?.requireCapture?.();}catch(error){this.running=false;throw error;}
   this.finished=(async()=>{
    try{
     if(await this.restoreMissing())await this.index();
-    const queue=videos.map(video=>({video,existing:this.rows().find(row=>row.code===video.id)})).filter(item=>item.existing?.status!=='Done'&&!this.repairable.has(item.video.id)).map(({video,existing})=>({...(existing||{}),code:video.id,url:video.url,status:'Incomplete',automaticRetryUsed:true,manual:true,attempts:existing?.attempts||0,files:existing?.files||[],caption:video.result?.title||video.title,postedAt:existing?.postedAt||null}));
+    const queue=videos.filter(needed).map(record);
     // Mark every chosen post as waiting, so all of them show in the list straight away.
     for(const record of queue)this.save({...record,reason:'Waiting for its turn.'});
-    this.report('Send',await this.runPosts(queue,{label:'Sending',manual:true}));
+    this.line=queue;
+    this.report('Send',await this.runPosts(queue,{label:'Sending',manual:true,gapMs:OLDER_GAP_MS}));
    }catch(error){this.say('Send stopped: '+handoffReason(error));}
-   finally { this.running=false; }
+   finally { this.running=false;this.line=null;this.sending=new Set(); }
   })();
   return {message:'Sending '+videos.length+' post'+(videos.length===1?'':'s')+' to Personafy, one at a time. No AI calls.'};
  }
@@ -176,7 +210,7 @@ export class ReferenceHandoff{
   if(this.running||this.isBusy())throw Error('Wait for the current work to finish.');
   const {count}=this.olderCount();
   if(!count)throw Error('No older reference posts are waiting.');
-  this.running=true;this.stopping=false;
+  this.running=true;this.progress=null;this.stopping=false;
   try{await this.browser?.requireCapture?.();}catch(error){this.running=false;throw error;}
   this.say('Checking what Personafy already has…');
   this.finished=(async()=>{
@@ -197,7 +231,7 @@ export class ReferenceHandoff{
  async retry(id){
   if(!this.settings().enabled)throw Error('Turn the hand-off on, then retry.');
   if(this.running||this.isBusy())throw Error('Wait for current work to finish, then retry.');
-  this.running=true;this.stopping=false;
+  this.running=true;this.progress=null;this.stopping=false;
   let rows;
   try{
    await this.browser?.requireCapture?.();

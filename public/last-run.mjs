@@ -1,8 +1,9 @@
 import {matchedProjects,projectResultAnchor} from './result-routing.mjs';
-import {failedReason,hasDeepSeekResult} from './result-view.mjs';
+import {sentLabel,failedReason,hasDeepSeekResult} from './result-view.mjs';
 import {isRecipeResult} from './recipes.mjs';
 export function lastRunOutcome(video,{active=false,label,reason,projects=[]}={}){
  if(video?.status==='running')return {status:'Still running',reason:'This post is being processed.'};
+ if(video?.sentTo&&video.sentTo.to!=='hidden')return {status:'Done · '+sentLabel(video).toLowerCase().replace('coachlab','CoachLab').replace('personafy','Personafy'),reason:''};
  if(video?.status==='failed')return {status:'Failed',reason:failedReason(video)};
  // This post was fully analyzed; it just holds nothing to learn from. "Skipped" would sound as if nothing was done.
  if(video?.status==='skipped'&&video.result?.skipReason==='visual_reference')return {status:'Done · reference only',reason:video.result.classificationReason||'Analyzed: posing or looks only.'};

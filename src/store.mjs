@@ -1,3 +1,4 @@
+import {repairText} from './repair-text.mjs';
 import {collectionExcluded,collectionKey,DEMO_DESCRIPTIONS} from '../public/result-view.mjs';
 import {randomUUID} from 'node:crypto';
 import {PROJECT_CONTEXT} from './research.mjs';
@@ -37,6 +38,7 @@ export class LibraryStore {
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, video_id TEXT, action TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS coachlab_sends(video_id TEXT PRIMARY KEY REFERENCES videos(id),url TEXT NOT NULL,status TEXT NOT NULL,reason TEXT,at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS reference_handoffs(code TEXT PRIMARY KEY,record_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS destination_feedback(video_id TEXT NOT NULL,destination TEXT NOT NULL,action TEXT NOT NULL,reason TEXT,example TEXT,at INTEGER NOT NULL,PRIMARY KEY(video_id,destination));
       CREATE TABLE IF NOT EXISTS project_profiles(project_id TEXT PRIMARY KEY,what TEXT NOT NULL DEFAULT '',uses TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS media_cleanup(video_id TEXT PRIMARY KEY,freed_bytes INTEGER NOT NULL,at INTEGER NOT NULL);
@@ -110,7 +112,7 @@ export class LibraryStore {
       let added = 0, existing = 0;
       for (const item of items) {
         const got = this.db.prepare('INSERT OR IGNORE INTO videos(id,url,title,created_at,updated_at) VALUES(?,?,?,?,?)')
-          .run(item.shortcode, item.url, item.title || 'Instagram video', now, now);
+          .run(item.shortcode, item.url, repairText(item.title) || 'Instagram video', now, now);
         if (got.changes) added++; else existing++;
         for (const name of item.collections || []) {
           this.db.prepare('INSERT OR IGNORE INTO memberships(video_id,name) VALUES(?,?)').run(item.shortcode, name);
@@ -120,7 +122,18 @@ export class LibraryStore {
       return { added, existing, repeatedExport: false };
     });
   }
+  // Posts that left this tool: sent to CoachLab, copied to Personafy, or hidden by the owner. A choice in "sent-choices" wins.
+  sentMap(){
+    const map=new Map(),add=(id,to,at)=>{const old=map.get(id);map.set(id,{to:old?old.to+' and '+to:to,at:Math.max(at||0,old?.at||0)});};
+    for(const row of this.db.prepare("SELECT code,json_extract(record_json,'$.savedAt') AS saved FROM reference_handoffs WHERE json_extract(record_json,'$.status')='Done'").all())add(row.code,'Personafy',Date.parse(row.saved));
+    for(const row of this.db.prepare("SELECT video_id,at FROM coachlab_sends WHERE status='sent'").all())add(row.video_id,'CoachLab',row.at);
+    for(const [id,choice] of Object.entries(this.setting('sent-choices',{})))if(choice.action==='hide')map.set(id,{to:'hidden',at:choice.at});else map.delete(id);
+    return map;
+  }
+  // 'back' shows a sent post here again, 'hide' removes one without sending it, null forgets the choice.
+  setSentChoice(id,action,at=Date.now()){const choices=this.setting('sent-choices',{});if(action)choices[id]={action,at};else if(!choices[id])return;else delete choices[id];this.setSetting('sent-choices',choices);}
   list() {
+    const sent=this.sentMap();
     const memberships = this.db.prepare('SELECT video_id,name FROM memberships ORDER BY name').all();
     const grouped = new Map();
     for (const item of memberships) { if (!grouped.has(item.video_id)) grouped.set(item.video_id,[]); grouped.get(item.video_id).push(item.name); }
@@ -128,13 +141,13 @@ export class LibraryStore {
     const overrides = new Set(this.db.prepare('SELECT video_id FROM research_overrides').all().map(row => row.video_id));
     const september = new Set(this.db.prepare('SELECT video_id FROM export_presence WHERE september=1 AND october=0').all().map(row => row.video_id));
     return this.db.prepare('SELECT * FROM videos ORDER BY created_at DESC,id').all().map(row => ({
-      ...row, researchOverride: overrides.has(row.id), septemberOnly: september.has(row.id), result: row.result_json ? this.applyManual(row.id,JSON.parse(row.result_json)) : null, result_json: undefined,
+      ...row, title: repairText(row.title)||'Instagram video', sentTo: sent.get(row.id)||null, researchOverride: overrides.has(row.id), septemberOnly: september.has(row.id), result: row.result_json ? this.applyManual(row.id,JSON.parse(row.result_json)) : null, result_json: undefined,
       collections: grouped.get(row.id) || []
     }));
   }
   get(id) {
     const row=this.db.prepare('SELECT * FROM videos WHERE id=?').get(id);
-    return row && {...row,researchOverride:Boolean(this.db.prepare('SELECT 1 FROM research_overrides WHERE video_id=?').get(row.id)),result:row.result_json?this.applyManual(row.id,JSON.parse(row.result_json)):null,result_json:undefined,
+    return row && {...row,title:repairText(row.title)||'Instagram video',sentTo:this.sentMap().get(row.id)||null,researchOverride:Boolean(this.db.prepare('SELECT 1 FROM research_overrides WHERE video_id=?').get(row.id)),result:row.result_json?this.applyManual(row.id,JSON.parse(row.result_json)):null,result_json:undefined,
       collections:this.db.prepare('SELECT name FROM memberships WHERE video_id=? ORDER BY name').all(id).map(x=>x.name)};
   }
   claim(now = Date.now(), allowedIds = undefined) {

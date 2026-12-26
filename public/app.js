@@ -1,6 +1,6 @@
 import {mountVisualLayer} from './visual-layer.mjs';
 import {mountWishlist} from './wishlist-view.mjs';
-import {postDestination,postDetail,runNowState,savedRunState} from './post-view.mjs';
+import {hasFinishedResult,postDestination,postDetail,runNowState,savedRunState} from './post-view.mjs';
 import {submitLinks,previewTitle} from './add-links.mjs';
 import {displayRoutes,projectVideoIdeas,projectResultAnchor} from './result-routing.mjs';
 import {lastRunOutcome,stepTimes} from './last-run.mjs';
@@ -14,7 +14,9 @@ import {savedRecipes} from './recipes.mjs';
 import {mountRecipes} from './recipes-view.mjs';
 import {mountDashboard} from './dashboard-view.mjs';
 import {mountHeroCore} from './hero-core.mjs';
-import {collectNewIdeas,answerSections,evidenceLabels,dashboardVideos,isTestFixture,spendingCards,recommendationProject,collectionExcluded,collectionKey,visualReference,researchCounts,libraryView,combinationSources,sameCombinationSources,hasDeepSeekResult,videoStatus,demoCounts,failedReason,projectIdeaBullets,shortSummary} from './result-view.mjs';
+import {suggestionReason} from './destinations.mjs';
+import {progressRows,justSent} from './progress.mjs';
+import {sentLabel,isReferenceCollection,collectNewIdeas,answerSections,evidenceLabels,dashboardVideos,isTestFixture,spendingCards,recommendationProject,collectionExcluded,collectionKey,visualReference,researchCounts,libraryView,combinationSources,sameCombinationSources,hasDeepSeekResult,videoStatus,demoCounts,failedReason,projectIdeaBullets,shortSummary} from './result-view.mjs';
 let shoppingStorage;try{shoppingStorage=window.localStorage;}catch{}
 const renderRecipes=mountRecipes({document,onOpen:source=>{const video=state.videos.find(v=>v.id===source.id);if(video)openFullResult({...video,result:{...video.result,recipe:source.recipe}});},storage:shoppingStorage,copy:text=>navigator.clipboard.writeText(text)});
 const moveChoices=new Map();
@@ -29,7 +31,8 @@ async function action(path,body={},reload=true){
   try{const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);if(reload)await refresh();return result;}
   catch(e){message(e.message);throw e;}finally{busy=false;}
 }
-const coachlabSelected=new Set();
+const projectSelected=new Set();
+const projectMessages=new Map();
 const personafySelected=new Set();
 const researchSelected=new Set();
 const personafyReferenceSelected=new Set();
@@ -38,9 +41,66 @@ let destinationMessage='';
 let researchMessage='';
 let personafyMessage='';
 let personafyPickFingerprint='';
-let coachlabMessage='';
-// Always leave a visible result, in the page banner and in the project section.
-async function sendCoachlab(ids){try{const result=await action('/api/coachlab/send',{ids});coachlabMessage=result.message||'Sent to CoachLab.';for(const id of ids)coachlabSelected.delete(id);message(coachlabMessage);}catch(error){coachlabMessage=error.message;message(coachlabMessage);}render();}
+// The progress card in the corner. It is updated every second in place, so the bars slide instead of jumping.
+let labSend=null;const doneRows=new Map();
+function renderProgress(){
+  if(!state)return;
+  const now=Date.now();for(const [id,row] of doneRows)if(row.until<now)doneRows.delete(id);
+  const rows=[...progressRows(state,now,labSend),...doneRows.values()],host=$('live-progress-rows'),seen=new Set();
+  $('live-progress').hidden=!rows.length;
+  const main=rows.find(row=>!row.done);$('live-progress-summary').textContent=main?(main.percent===null?main.title:main.title+' · '+main.percent+'%'):'Finished';
+  for(const row of rows){
+    seen.add(row.id);let node=host.querySelector('[data-progress="'+row.id+'"]');
+    if(!node){
+      node=el('div',undefined,'live-row');node.dataset.progress=row.id;const head=el('div',undefined,'live-head'),bar=el('div',undefined,'progress'),fill=el('span',undefined,'progress-fill');
+      bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(fill);head.append(el('span',undefined,'live-mark'),el('strong'),el('span',undefined,'live-percent'));node.append(head,el('p',undefined,'small'),bar);
+    }
+    node.classList.toggle('is-done',Boolean(row.done));node.classList.toggle('is-open-ended',row.percent===null);
+    node.querySelector('strong').textContent=row.title.length>70?row.title.slice(0,68)+'…':row.title;node.querySelector('p').textContent=row.text;node.querySelector('.live-percent').textContent=row.percent===null?'':row.percent+'%';
+    const bar=node.querySelector('.progress');bar.setAttribute('aria-label',row.title);if(row.percent===null)bar.removeAttribute('aria-valuenow');else bar.setAttribute('aria-valuenow',row.percent);
+    node.querySelector('.progress-fill').style.width=(row.percent??100)+'%';
+    host.append(node);
+  }
+  for(const node of [...host.children])if(!seen.has(node.dataset.progress))node.remove();
+}
+setInterval(renderProgress,1000);
+function announceDone(id,title,text){doneRows.set(id,{id,title,text,percent:100,done:true,until:Date.now()+12000});}
+// Every send button uses this. CoachLab posts go one at a time, so the bar shows exactly how many are done.
+async function sendPosts(kind,ids){
+  if(kind==='personafy')return (await action('/api/reference-handoff/send',{ids})).message;
+  if(labSend)throw Error('Another send to CoachLab is still running.');
+  let sent=0;const problems=new Set();labSend={done:0,total:ids.length};renderProgress();
+  try{for(const id of ids){const result=(await action('/api/coachlab/send',{ids:[id]},false)).results[0];if(result.reason)problems.add(result.reason);else sent++;labSend.done++;renderProgress();if(result.status==='failed')break;/* CoachLab is not answering, so the rest would fail too. */}}
+  finally{labSend=null;await refresh().catch(()=>{});}
+  return 'Sent '+sent+' of '+ids.length+' to CoachLab.'+(problems.size?' Not sent: '+[...problems].join(' '):'');
+}
+// Sends the ticked posts of one project. The result is always shown, in the page banner and beside the buttons.
+async function sendProjectPosts(projectId,kind,ids){
+  const personafy=kind==='personafy',turn=firstTurn(ids);
+  let text='Choose at least one post first.';
+  if(ids.length)try{text=await sendPosts(kind,turn.now)+turn.note;for(const id of turn.now)projectSelected.delete(id);}catch(error){text=error.message;}
+  projectMessages.set(projectId,text);message(text);render();
+}
+// Why a post that was picked for sending is still here.
+function sendProblem(video){
+  const lab=(state.coachlab?.sends||[]).find(send=>send.video_id===video.id&&send.status==='failed');
+  if(lab)return 'Not sent to CoachLab: '+lab.reason;
+  const item=(state.referenceHandoff?.items||[]).find(row=>row.code===video.id&&row.status!=='Done'&&row.manual);
+  return item?'Not sent to Personafy: '+(item.reason||'no reason was recorded.'):'';
+}
+function hideButton(video){const hide=el('button','Hide this post','secondary');hide.onclick=event=>{event.stopPropagation();action('/api/sent/hide',{id:video.id}).then(result=>message(result.message)).catch(()=>{});};return hide;}
+// Everything that left this tool, newest first, so nothing is ever lost from sight.
+function renderSent(){
+  const sent=state.videos.filter(v=>v.sentTo&&!isTestFixture(v)&&!isReferenceCollection(v)).sort((a,b)=>(b.sentTo.at||0)-(a.sentTo.at||0));
+  $('sent-summary').textContent='Sent posts ('+sent.length+')';
+  $('sent-list').replaceChildren(...(sent.length?sent.map(video=>{
+    const row=el('article',undefined,'destination-row'),text=el('div',undefined,'destination-row-text'),open=el('a','Open on Instagram','personafy-open');
+    open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';
+    text.append(el('strong',(video.result?.title||video.title||'Saved post').slice(0,140)),el('span',sentLabel(video)+(video.sentTo.at&&!video.sentTo.pending?' · '+new Date(video.sentTo.at).toLocaleDateString():''),'small'),open);
+    row.append(thumbnailNode(document,video.thumbnailUrl),text);
+    if(!video.sentTo.pending||video.sentTo.waiting){const back=el('button',video.sentTo.pending?'Cancel':'Bring back','secondary');back.onclick=()=>action('/api/sent/back',{id:video.id}).then(result=>message(result.message)).catch(()=>{});row.append(back);}
+    return row;}):[el('p','Nothing has been sent yet.','small')]));
+}
 const renderWishlist=mountWishlist({document,request:action});
 // One small banner, only while the dashboard is open. No emails, texts or pop-ups.
 function renderPriceBanner(wishlist){const drops=wishlist?.drops,banner=$('price-banner'),text=$('price-banner-text');if(!drops?.count){banner.hidden=true;text.textContent='';return;}const first=drops.items?.[0];text.textContent='Price dropped on '+drops.count+' Wishlist item'+(drops.count===1?'':'s')+(first?' — '+first.title+' is now '+(first.currency||'')+' '+Number(first.newAmount).toFixed(2):'');banner.hidden=false;}
@@ -84,14 +144,16 @@ const DESTINATION_LABELS={
   coachlab:{key:'coachlab',list:'coachlab-suggestions-list',send:'send-coachlab-suggestions',selected:coachlabSuggestionSelected,action:'not_coachlab',sendLabel:'CoachLab'},
 };
 function destinationFeedbackMap(){const map=new Map();for(const row of state.destinationFeedback||[])map.set(row.videoId+':'+row.destination,row.action);return map;}
-function destinationSuggestionRows(kind){const meta=DESTINATION_LABELS[kind],decisions=destinationFeedbackMap();return state.videos.filter(video=>!isTestFixture(video)&&video.result?.destinations?.[meta.key]?.suggested&&!decisions.has(video.id+':'+kind));}
-function renderDestinationSuggestions(){if(!$('destination-suggestions'))return;for(const kind of Object.keys(DESTINATION_LABELS)){const meta=DESTINATION_LABELS[kind],rows=destinationSuggestionRows(kind);const list=$(meta.list);if(!list)continue;if(!rows.length){list.replaceChildren(el('p','No suggestions right now.','small'));}else{list.replaceChildren(...rows.map(video=>{const suggestion=video.result.destinations[meta.key];const row=el('article',undefined,'destination-row');const box=document.createElement('input');box.type='checkbox';box.dataset.destination=kind;box.dataset.videoId=video.id;box.checked=meta.selected.has(video.id);box.onchange=()=>{box.checked?meta.selected.add(video.id):meta.selected.delete(video.id);};const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';const dismiss=el('button',kind==='coachlab'?'Not for CoachLab':'Not a reference','secondary destination-dismiss');dismiss.onclick=()=>dismissDestination(kind,video.id);const text=el('div',undefined,'destination-row-text');text.append(el('strong',(video.result?.title||video.title||'Saved post').slice(0,140)),el('span',suggestion.reason||'Suggested from the saved analysis.','small'),open);row.append(box,thumbnailNode(document,video.thumbnailUrl),text,dismiss);return row;}));}const button=$(meta.send);if(button){button.disabled=!meta.selected.size;button.textContent='Send selected to '+meta.sendLabel+(meta.selected.size?' ('+meta.selected.size+')':'');}}
+function destinationSuggestionRows(kind){const decisions=destinationFeedbackMap();return state.videos.filter(video=>!['not_reference','not_coachlab'].includes(decisions.get(video.id+':'+kind))&&suggestionReason(video,kind,state.projects||[]));}
+// Called on every tick too: the button used to stay greyed out until something else on the page changed.
+function syncDestinationButton(kind){const meta=DESTINATION_LABELS[kind],button=$(meta.send);if(button){button.disabled=!meta.selected.size;button.textContent='Send selected to '+meta.sendLabel+(meta.selected.size?' ('+meta.selected.size+')':'');}}
+function renderDestinationSuggestions(){if(!$('destination-suggestions'))return;for(const kind of Object.keys(DESTINATION_LABELS)){const meta=DESTINATION_LABELS[kind],rows=destinationSuggestionRows(kind);const list=$(meta.list);if(!list)continue;if(!rows.length){list.replaceChildren(el('p','No suggestions right now.','small'));}else{list.replaceChildren(...rows.map(video=>{const row=el('article',undefined,'destination-row');const box=document.createElement('input');box.type='checkbox';box.dataset.destination=kind;box.dataset.videoId=video.id;box.checked=meta.selected.has(video.id);box.onchange=()=>{box.checked?meta.selected.add(video.id):meta.selected.delete(video.id);syncDestinationButton(kind);};const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';const dismiss=el('button',kind==='coachlab'?'Not for CoachLab':'Not a reference','secondary destination-dismiss');dismiss.onclick=()=>dismissDestination(kind,video.id);const text=el('div',undefined,'destination-row-text');text.append(el('strong',(video.result?.title||video.title||'Saved post').slice(0,140)),el('span',sendProblem(video)||suggestionReason(video,kind,state.projects||[]),'small'),open);row.append(box,thumbnailNode(document,video.thumbnailUrl),text,dismiss);return row;}));}syncDestinationButton(kind);}
   const statusText=destinationMessage||'Pick posts, then send.'; if($('destination-status'))$('destination-status').textContent=statusText; if($('personafy-reference-status'))$('personafy-reference-status').textContent=statusText; }
 async function dismissDestination(kind,videoId){const meta=DESTINATION_LABELS[kind];try{const result=await action('/api/destinations/feedback',{videoId,destination:kind,action:meta.action});meta.selected.delete(videoId);destinationMessage=result.message;render();}catch(error){destinationMessage=error.message;render();}}
-async function sendDestination(kind){const meta=DESTINATION_LABELS[kind],ids=[...meta.selected];if(!ids.length){destinationMessage='Choose at least one post first.';render();return;}const endpoint=kind==='personafy_reference'?'/api/reference-handoff/send':'/api/coachlab/send';const turn=firstTurn(ids);try{const result=await action(endpoint,{ids:turn.now});destinationMessage=(result.message||('Sent to '+meta.sendLabel+'.'))+turn.note;for(const id of turn.now)meta.selected.delete(id);render();}catch(error){destinationMessage=error.message;render();}}
+async function sendDestination(kind){const meta=DESTINATION_LABELS[kind],ids=[...meta.selected];if(!ids.length){destinationMessage='Choose at least one post first.';render();return;}const turn=firstTurn(ids);try{destinationMessage=await sendPosts(kind==='personafy_reference'?'personafy':'coachlab',turn.now)+turn.note;for(const id of turn.now)meta.selected.delete(id);render();}catch(error){destinationMessage=error.message;render();}}
 function syncResearchSelectAll(){const boxes=[...document.querySelectorAll('#results input[data-research-id]')];const all=$('research-select-all');all.checked=boxes.length>0&&boxes.every(box=>box.checked);all.disabled=!boxes.length;$('research-send-status').textContent=researchMessage||(researchSelected.size?researchSelected.size+' selected.':'Pick results, then send.');}
 function renderResearchSendTools(){const all=$('research-select-all');if(all)all.onchange=()=>{researchMessage='';const checked=all.checked;for(const box of document.querySelectorAll('#results input[data-research-id]')){box.checked=checked;if(checked)researchSelected.add(box.dataset.researchId);else researchSelected.delete(box.dataset.researchId);}syncResearchSelectAll();};syncResearchSelectAll();}
-async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.length){researchMessage='Choose at least one result first.';syncResearchSelectAll();return;}const endpoint=kind==='personafy'?'/api/reference-handoff/send':'/api/coachlab/send',label=kind==='personafy'?'Personafy':'CoachLab';$('research-send-status').textContent='Sending to '+label+'…';const turn=firstTurn(ids);try{const result=await action(endpoint,{ids:turn.now});researchMessage=(result.message||('Sent to '+label+'.'))+turn.note;for(const id of turn.now)researchSelected.delete(id);syncResearchSelectAll();message(researchMessage);}catch(error){researchMessage=error.message;syncResearchSelectAll();}}
+async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.length){researchMessage='Choose at least one result first.';syncResearchSelectAll();return;}const label=kind==='personafy'?'Personafy':'CoachLab';$('research-send-status').textContent='Sending to '+label+'…';const turn=firstTurn(ids);try{researchMessage=await sendPosts(kind,turn.now)+turn.note;for(const id of turn.now)researchSelected.delete(id);syncResearchSelectAll();message(researchMessage);}catch(error){researchMessage=error.message;syncResearchSelectAll();}}
 async function runSavedResult(video,button,feedback){button.disabled=true;try{const preview=await action('/api/posts/analyze/preview',{id:video.id});if(window.confirm('Run again using saved text and current projects? Estimated DeepSeek cost: $'+preview.estimatedUSD.toFixed(4)+'.')){await action('/api/posts/analyze/confirm',{token:preview.token,confirmed:true});feedback.textContent='Analysis saved. Reopen the result to see the latest answers.';}else feedback.textContent='Cancelled. No paid call made.';}catch(error){feedback.textContent=error.message;}finally{button.disabled=savedRunState(state.videos.find(v=>v.id===video.id)||video,state).disabled;}}
 let handoffFingerprint='';
 // The hand-off switches are redrawn only when their saved values change (owner, 20 Dec 2026).
@@ -105,13 +167,14 @@ $('older-references-no').onclick=()=>{$('older-references-confirm').hidden=true;
 $('older-references-yes').onclick=()=>{$('older-references-confirm').hidden=true;action('/api/reference-handoff/older',{confirmed:true}).then(r=>message(r.message)).catch(()=>{});};
 $('reference-handoff-retry-all').onclick=()=>action('/api/reference-handoff/retry',{id:'all'}).then(r=>message(r.message)).catch(()=>{});
 $('send-personafy-references').onclick=()=>sendDestination('personafy_reference');
+$('coachlab-auto').onchange=()=>action('/api/coachlab/settings',{auto:$('coachlab-auto').checked}).then(result=>message(result.message)).catch(()=>{});
 $('send-coachlab-suggestions').onclick=()=>sendDestination('coachlab');
 $('research-personafy-send').onclick=()=>sendResearchTo('personafy');
 $('research-coachlab-send').onclick=()=>sendResearchTo('coachlab');
 $('personafy-select-all').onchange=()=>{personafyMessage='';const checked=$('personafy-select-all').checked;for(const box of document.querySelectorAll('#personafy-pick-list input[data-video-id]')){box.checked=checked;if(checked)personafySelected.add(box.dataset.videoId);else personafySelected.delete(box.dataset.videoId);}syncPersonafySelectAll();};
 $('personafy-refresh-preview').onclick=()=>action('/api/posts/enrich',{repair:true}).then(result=>message(result.message)).catch(error=>message(error.message));
 $('personafy-load-meta').onclick=()=>action('/api/posts/enrich',{missing:true}).then(result=>message(result.message)).catch(error=>{message(error.message);$('personafy-meta-status').textContent=error.message;});
-$('personafy-send-selected').onclick=async()=>{const ids=[...personafySelected];if(!ids.length){personafyMessage='Choose at least one post first.';syncPersonafySelectAll();message(personafyMessage);return;}$('personafy-send-status').textContent='Sending to Personafy…';const turn=firstTurn(ids);try{const result=await action('/api/reference-handoff/send',{ids:turn.now});personafyMessage=result.message+turn.note;for(const id of turn.now)personafySelected.delete(id);message(personafyMessage);}catch(error){personafyMessage=error.message;message(personafyMessage);}personafyPickFingerprint='';render();};
+$('personafy-send-selected').onclick=async()=>{const ids=[...personafySelected];if(!ids.length){personafyMessage='Choose at least one post first.';syncPersonafySelectAll();message(personafyMessage);return;}$('personafy-send-status').textContent='Sending to Personafy…';const turn=firstTurn(ids);try{personafyMessage=await sendPosts('personafy',turn.now)+turn.note;for(const id of turn.now)personafySelected.delete(id);message(personafyMessage);}catch(error){personafyMessage=error.message;message(personafyMessage);}personafyPickFingerprint='';render();};
 function renderPersonafyPicker(doneCodes){
  const videos=pickable(state.videos,{sent:doneCodes,/* Older references have their own button, so they fill at most half of this list. */waiting:(state.referenceHandoff?.waiting||[]).slice(0,30)}).slice(0,60);
  const fingerprint=JSON.stringify(videos.map(video=>[video.id,video.title,video.thumbnailUrl]));
@@ -168,13 +231,12 @@ function renderReferenceHandoff(value){
  for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;
  $('reference-handoff-retry-all').disabled=disabled||!items.some(r=>r.status!=='Done');
  $('reference-handoff-stop').disabled=!value.running;
- $('personafy-send-selected').disabled=value.running;
  syncPersonafySelectAll();
 }
-function renderPostDetail(){const video=state.videos.find(v=>v.id===selectedPostId),panel=$('library-post-detail');panel.hidden=!video;if(!video)return;const detail=postDetail(video);$('post-detail-heading').textContent=detail.title;$('post-detail-facts').replaceChildren(...[['Collection',detail.collection],['Status',detail.status]].flatMap(([label,value])=>[el('dt',label),el('dd',value)]));$('post-detail-original').href=detail.url;const finished=Boolean(video.result?.summary?.trim()),run=finished?savedRunState(video,state):runNowState(video,state);$('post-run-controls').hidden=!finished&&!['pending','retry_wait','running'].includes(video.status);$('run-post-now').textContent=finished?'Run again':'Run now';$('run-post-now').disabled=run.disabled||busy;$('post-run-note').textContent=run.note;$('single-run-confirm').hidden=!singleRunPreview||singleRunPreview.id!==video.id;$('confirm-post-run').disabled=run.disabled||busy;if(singleRunPreview?.id===video.id){$('single-run-estimate').textContent='Analyze this post only? '+(singleRunPreview.estimatedUSD?'Estimated DeepSeek cost: about $'+singleRunPreview.estimatedUSD.toFixed(4)+'.':'Free, on this computer.');$('single-run-cost-note').textContent=singleRunPreview.note;}}
+function renderPostDetail(){const video=state.videos.find(v=>v.id===selectedPostId),panel=$('library-post-detail');panel.hidden=!video;if(!video)return;const detail=postDetail(video);$('post-detail-heading').textContent=detail.title;$('post-detail-facts').replaceChildren(...[['Collection',detail.collection],['Status',detail.status]].flatMap(([label,value])=>[el('dt',label),el('dd',value)]));$('post-detail-original').href=detail.url;const finished=hasFinishedResult(video),run=finished?savedRunState(video,state):runNowState(video,state);$('post-run-controls').hidden=!finished&&!['pending','retry_wait','running'].includes(video.status);$('run-post-now').textContent=finished?'Run again':'Run now';$('run-post-now').disabled=run.disabled||busy;$('post-run-note').textContent=run.note;$('single-run-confirm').hidden=!singleRunPreview||singleRunPreview.id!==video.id;$('confirm-post-run').disabled=run.disabled||busy;if(singleRunPreview?.id===video.id){$('single-run-estimate').textContent='Analyze this post only? '+(singleRunPreview.estimatedUSD?'Estimated DeepSeek cost: about $'+singleRunPreview.estimatedUSD.toFixed(4)+'.':'Free, on this computer.');$('single-run-cost-note').textContent=singleRunPreview.note;}}
 function postTitleLink(video,title){const link=el('a',title||postDetail(video).title,'post-title-link');const destination=postDestination(video,state.projects||[],state.excludedCollections||[]);link.href=destination.href;link.onclick=event=>{if(destination.type==='detail'){event.preventDefault();if(selectedPostId!==video.id){singleRunPreview=null;$('post-run-status').textContent='';}selectedPostId=video.id;renderPostDetail();$('library-post-detail').focus({preventScroll:true});$('library-post-detail').scrollIntoView({block:'start'});}else{if(!document.getElementById(destination.href.slice(1))){resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();}if(!document.getElementById(destination.href.slice(1))){event.preventDefault();selectedPostId=video.id;renderPostDetail();$('library-post-detail').scrollIntoView({block:'start'});}}};return link;}
 $('close-post-detail').onclick=()=>{selectedPostId=null;singleRunPreview=null;renderPostDetail();};
-$('run-post-now').onclick=()=>{const finished=Boolean(state.videos.find(v=>v.id===selectedPostId)?.result?.summary?.trim());return action(finished?'/api/posts/analyze/preview':'/api/posts/run/preview',{id:selectedPostId}).then(preview=>{singleRunPreview={...preview,id:selectedPostId,saved:finished,note:preview.note||(finished?'Uses saved text and current projects. No download.':'')};renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
+$('run-post-now').onclick=()=>{const finished=hasFinishedResult(state.videos.find(v=>v.id===selectedPostId));return action(finished?'/api/posts/analyze/preview':'/api/posts/run/preview',{id:selectedPostId}).then(preview=>{singleRunPreview={...preview,id:selectedPostId,saved:finished,note:preview.note||(finished?'Uses saved text and current projects. No download.':'')};renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
 $('cancel-post-run').onclick=()=>{singleRunPreview=null;renderPostDetail();};
 $('confirm-post-run').onclick=()=>{if(!singleRunPreview)return;const saved=singleRunPreview.saved;action(singleRunPreview.saved?'/api/posts/analyze/confirm':'/api/posts/run/confirm',{token:singleRunPreview.token,confirmed:true}).then(()=>{singleRunPreview=null;$('post-run-status').textContent=saved?'Analysis saved. Open the result to read the latest notes.':'Run requested for this post only. Its status updates here.';renderPostDetail();}).catch(error=>{$('post-run-status').textContent=error.message;});};
 // Ignore older responses and keep the current controls intact when nothing changed.
@@ -187,8 +249,20 @@ async function refresh(force=true){
   if(request!==refreshId)return;
   if($('message').textContent===unavailableMessage)message('');
   if(!force&&snapshot===lastSnapshot&&!state.videos.some(v=>v.status==='retry_wait'))return;
+  const wasSending=state?.referenceHandoff?.running,wasAnalyzing=state?.queue?.running||state?.queue?.active>0,before=state?.videos;
   state=JSON.parse(snapshot);
-  render();
+  for(const video of justSent(before,state.videos))announceDone('sent-'+video.id,sentLabel(video),video.result?.title||video.title||video.id);
+  if(wasAnalyzing&&!state.queue.running&&!state.queue.active)announceDone('batch-done','Analysis finished',(state.queue.done||0)+' of '+(state.queue.batchSize||0)+' posts done');
+  // When a Personafy send ends, every "Sending…" line is replaced by how it went.
+  if(wasSending&&!state.referenceHandoff?.running){
+    const result=state.referenceHandoff.message,old=text=>/^(Sending|Added|\d+ posts? will go)/.test(text||'')?result:text;
+    message(old($('message').textContent));destinationMessage=old(destinationMessage);researchMessage=old(researchMessage);
+    for(const [id,text] of projectMessages)projectMessages.set(id,old(text));
+  }
+  // A post leaves the lists as soon as it is picked for Personafy. If the copy fails, it comes back with the reason.
+  const onTheWay=new Set(state.referenceHandoff?.sending||[]);
+  for(const video of state.videos)if(!video.sentTo&&onTheWay.has(video.id))video.sentTo={to:'Personafy',pending:true,waiting:state.referenceHandoff.queued?.includes(video.id)};
+  render();renderProgress();
   lastSnapshot=snapshot;
 }
 function render(){
@@ -205,6 +279,7 @@ function render(){
   const videos=dashboardVideos(state.videos),excluded=state.excludedCollections||[];
   renderExclusions(videos,excluded);renderSkipped(videos,excluded);renderRecipes(videos,excluded);$('recipe-results-link').textContent='Recipes are in the Recipes tab ('+savedRecipes(videos,excluded).length+')';
   const projects=state.projects||[],routes=displayRoutes(state.videos,projects,excluded);
+  renderSent();$('coachlab-auto').checked=state.coachlab?.auto!==false;$('coachlab-auto').disabled=!state.coachlab?.configured;$('coachlab-auto-note').textContent=state.coachlab?.configured?'':'CoachLab is not connected: add its address and key to the .env file, then restart.';
   renderProjects(projects,routes.matched,state.coachlab);$('project-results-link').textContent='Videos matched to a project are in Project ideas ('+routes.matched.length+')';
   const ideas=collectNewIdeas(routes.research.filter(v=>v.status!=='skipped'&&v.status!=='failed'),projects);
   const uniqueIdeas=[...new Map(ideas.map(idea=>[idea.video.id,idea])).values()];
@@ -214,7 +289,7 @@ function render(){
    const select=el('select');select.setAttribute('aria-label','Move to project: '+(video.result.title||video.title));select.append(new Option('Choose a project',''));for(const project of projects)select.append(new Option(project.name,project.id));select.value=moveChoices.get(video.id)||'';select.onchange=()=>moveChoices.set(video.id,select.value);const move=el('button','Move to project','secondary');move.onclick=()=>action('/api/posts/move',{id:video.id,projectId:select.value}).then(()=>message('Project choice saved. No paid call.')).catch(()=>{});item.append(run,select,move,feedback);return item;}):[el('p','No unmatched ideas have been identified yet.','small')]));
   $('api-usage').replaceChildren(...(state.deepseekUsage||[]).filter(call=>!state.videos.some(video=>video.id===call.videoId&&isTestFixture(video))).map(call=>el('p',`DeepSeek ${call.videoId||'call'}: ${call.usage?`${call.usage.inputTokens} input + ${call.usage.outputTokens} output tokens · estimated $${call.usage.estimatedUSD.toFixed(6)} USD`:'usage/cost unavailable'} · ${call.at}`)));
   const totals=demoCounts(state.videos,excluded);$('exclusion-totals').textContent=`${totals.excluded} posts excluded · ${totals.left} left to do`;
-  const counts=[['Discovered',totals.discovered,'All saved posts in your library.'],['Excluded',totals.excluded,'Collections and visual references set aside.'],['Left to do',totals.left,'Not started or waiting for a summary.'],['Summary ready',totals.summary,'DeepSeek notes saved; claims not checked.'],['Failed',totals.failed,'Posts that could not be read.']];
+  const counts=[['Discovered',totals.discovered,'All saved posts in your library.'],['Sent',totals.sent,'Finished here: sent to Personafy or CoachLab.'],['Excluded',totals.excluded,'Collections and visual references set aside.'],['Left to do',totals.left,'Not started or waiting for a summary.'],['Summary ready',totals.summary,'DeepSeek notes saved; claims not checked.'],['Failed',totals.failed,'Posts that could not be read.']];
   const cleanup=state.mediaCleanup||{posts:0,bytes:0};$('media-freed').textContent=cleanup.posts?'Disk space freed: '+(cleanup.bytes/1048576).toFixed(1)+' MB from '+cleanup.posts+' analyzed post'+(cleanup.posts===1?'':'s')+'.':'Disk space freed: none yet.';
   $('stats').replaceChildren(...counts.map(([label,value,explanation])=>{const box=el('div',undefined,'stat');box.append(el('strong',String(value)),el('span',label),el('p',explanation,'count-explanation'));return box;}));
   const library=libraryView(videos,excluded),names=library.names,toDoVideos=library.videos.filter(v=>!hasDeepSeekResult(v)||['pending','retry_wait','running'].includes(v.status));if(!names.includes(filter))filter='All';
@@ -320,7 +395,7 @@ function card(video,{includeId=true,scope=''}={}){
   more.onclick=()=>{const show=more.getAttribute('aria-expanded')!=='true';more.setAttribute('aria-expanded',String(show));more.textContent=show?'Give me less':'Give me more';for(const explanation of explanations)explanation.hidden=!show;};
   box.append(answerBox,more);
   }else if(hasDeepSeekResult(video)){box.append(el('p',shortSummary(video),'result-summary'));}else{box.append(el('p',videoStatus(video)));if(video.status==='needs_analysis')box.append(el('p','Saved text is ready; a DeepSeek summary is still needed.','small'));}
-  if(video.result?.validationWarnings?.length)box.append(el('p','Summary saved. Some answers need formatting; open Show more for the original response.','small'));
+  if(video.result?.validationWarnings?.length&&!answerSections(video))box.append(el('p','Summary saved. Some answers need formatting; open Show more for the original response.','small'));
   const link=el('a','Open original Instagram video');link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
   if(video.result?.skipReason==='insufficient_content')box.append(el('p',video.result.classificationReason||video.result.summary));
   if(video.status==='failed')box.append(el('p',failedReason(video),'failure-reason'));
@@ -430,7 +505,7 @@ function renderExclusions(videos,excluded){
  $('excluded-options').replaceChildren(...names.map(name=>{const label=el('label'),input=el('input');input.type='checkbox';input.checked=excluded.some(item=>collectionKey(item)===collectionKey(name));input.onchange=()=>action('/api/collections/exclusion',{name,excluded:input.checked}).catch(()=>{input.checked=!input.checked;});label.append(input,document.createTextNode(' '+name));return label;}));
 }
 function renderSkipped(videos,excluded){
- const skipped=videos.filter(v=>collectionExcluded(v,excluded)||visualReference(v)||v.status==='skipped').sort((a,b)=>Number(visualReference(b))-Number(visualReference(a)));$('skipped-summary').textContent='Give me more — '+skipped.length+' excluded posts';
+ const skipped=videos.filter(v=>!v.sentTo&&(collectionExcluded(v,excluded)||visualReference(v)||v.status==='skipped')).sort((a,b)=>Number(visualReference(b))-Number(visualReference(a)));$('skipped-summary').textContent='Give me more — '+skipped.length+' excluded posts';
  $('skipped-items').replaceChildren(...skipped.slice(0,skippedLimit).map(video=>{const row=el('div',undefined,'skipped-row');const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';row.append(thumbnailNode(document,video.thumbnailUrl),postTitleLink(video),open,el('p',visualReference(video)?'Excluded: visual reference':collectionExcluded(video,excluded)?'Excluded collection':video.result?.classificationReason||video.result?.extraction?.reason||'Excluded: this post has no supported video.','small'));const retry=el('button','Not reference — analyze it','secondary');retry.onclick=()=>action('/api/reference/override',{id:video.id}).then(result=>{if(result)message(result.message);}).catch(()=>{});if(collectionExcluded(video,excluded)||visualReference(video))row.append(retry);return row;}));
  if(!skipped.length)$('skipped-items').append(el('p','No skipped posts.','small'));if(skipped.length>skippedLimit){const more=el('button','Show 10 more skipped posts','secondary');more.onclick=()=>{skippedLimit+=10;render();};$('skipped-items').append(more);}
 }
@@ -473,7 +548,6 @@ function renderApply(project,video){
   wrap.append(button,feedback);return wrap;
 }
 function renderProjects(projects,videos,coachlab){
- const sends=new Map((coachlab?.sends||[]).map(send=>[send.video_id,send]));
  const fingerprint=JSON.stringify(projects),host=$('my-project-list');
  if(fingerprint!==renderedProjects){renderedProjects=fingerprint;host.replaceChildren(...projects.map(project=>{
   const row=el('article',undefined,'panel project-group project-card');row.dataset.projectCard=project.id;row.id='project-'+project.id;row.append(el('h3',project.name+(project.enabled?'':' (off)')),el('p',project.description,'project-description'));
@@ -492,8 +566,19 @@ function renderProjects(projects,videos,coachlab){
  }));}
  const cards=new Map([...host.children].map(row=>[row.dataset.projectCard,row]));
  for(const project of projects){const row=cards.get(project.id);if(!row)continue;const matches=projectVideoIdeas(videos,project,projects);
-  const slot=row.querySelector('.matched-ideas');const isCoachlab=project.name==='Martial Arts and Fitness';const sentMatches=isCoachlab?matches.filter(({video})=>sends.get(video.id)?.status==='sent'):[];const visibleMatches=isCoachlab?matches.filter(({video})=>sends.get(video.id)?.status!=='sent'):matches;slot.replaceChildren(...visibleMatches.map(({video,recommendations})=>{const idea=el('article',undefined,'idea project-video');idea.id=projectResultAnchor(project.id,video.id);const titleButton=el('button',video.result?.title||video.title,'card-title');titleButton.onclick=()=>openFullResult(video);idea.append(titleButton,el('span',project.name,'project-tag'),el('span',videoStatus(video),'pill'),el('span',hasDeepSeekResult(video)?'DeepSeek':'Older keyword match','pill'),thumbnailNode(document,video.thumbnailUrl),el('p',shortSummary(video),'result-summary'));const list=el('ul');for(const recommendation of recommendations)for(const line of projectIdeaBullets(recommendation.application))list.append(el('li',line));idea.append(list);if(recommendations[0]&&!recommendations[0].alreadyHave)idea.append(renderApply(project,video));if(isCoachlab&&video.result?.summary?.trim()){const sendLabel=el('label',undefined,'send-row');const box=document.createElement('input');box.type='checkbox';box.checked=coachlabSelected.has(video.id);box.onchange=()=>{box.checked?coachlabSelected.add(video.id):coachlabSelected.delete(video.id);};sendLabel.append(box,document.createTextNode(' select'));idea.append(sendLabel);const sendStatus=sends.get(video.id);if(sendStatus?.status==='failed'){const retry=el('button','Retry send','secondary');retry.disabled=!coachlab?.configured;retry.onclick=event=>{event.stopPropagation();sendCoachlab([video.id]);};idea.append(retry);}}
-   const more=el('details');more.dataset.combinedDetail='idea:'+project.id+':'+video.id;more.open=openCombined.has(more.dataset.combinedDetail);more.append(el('summary','Give me more'),card(video,{includeId:false,scope:project.id}));idea.append(more);idea.onclick=event=>{if(!event.target.closest('button,a,summary,input,select,details'))openFullResult(video);};return idea;}));if(isCoachlab&&matches.length){const bar=el('div',undefined,'coachlab-send-bar');const eligible=visibleMatches.filter(({video})=>Boolean(video.result?.summary?.trim()));const selectAll=el('label',undefined,'coachlab-selectall');const allBox=document.createElement('input');allBox.type='checkbox';allBox.checked=eligible.length>0&&eligible.every(({video})=>coachlabSelected.has(video.id));allBox.disabled=!coachlab?.configured||!eligible.length;allBox.onchange=()=>{for(const {video} of eligible){if(allBox.checked)coachlabSelected.add(video.id);else coachlabSelected.delete(video.id);}render();};selectAll.append(allBox,document.createTextNode(' Select all'));const sendSel=el('button','Send selected to CoachLab');sendSel.disabled=!coachlab?.configured||!eligible.length;sendSel.onclick=()=>{const ids=[...coachlabSelected].filter(id=>eligible.some(m=>m.video.id===id));if(!ids.length){coachlabMessage='Choose at least one post first.';message(coachlabMessage);render();return;}sendCoachlab(ids);};const feedback=el('p',coachlabMessage,'coachlab-feedback');feedback.setAttribute('role','status');bar.append(selectAll,sendSel,feedback);if(!coachlab?.configured)bar.append(el('span','CoachLab is not configured on this server.','small'));slot.append(bar);}if(isCoachlab&&sentMatches.length){const details=el('details',undefined,'coachlab-sent');details.append(el('summary','Sent to CoachLab ('+sentMatches.length+')'));const list=el('ul');for(const {video} of sentMatches){const link=el('a',video.result?.title||video.title);link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';const item=el('li');item.append(link);list.append(item);}details.append(list);slot.append(details);}if(!matches.length)slot.append(el('p','No matches yet','small'));
+  const slot=row.querySelector('.matched-ideas');slot.replaceChildren(...matches.map(({video,recommendations})=>{const idea=el('article',undefined,'idea project-video');idea.id=projectResultAnchor(project.id,video.id);const titleButton=el('button',video.result?.title||video.title,'card-title');titleButton.onclick=()=>openFullResult(video);idea.append(titleButton,el('span',project.name,'project-tag'),el('span',videoStatus(video),'pill'),el('span',hasDeepSeekResult(video)?'DeepSeek':'Older keyword match','pill'),thumbnailNode(document,video.thumbnailUrl),el('p',shortSummary(video),'result-summary'));const list=el('ul');for(const recommendation of recommendations)for(const line of projectIdeaBullets(recommendation.application))list.append(el('li',line));idea.append(list);if(recommendations[0]&&!recommendations[0].alreadyHave)idea.append(renderApply(project,video));const pick=el('label',undefined,'send-row'),box=document.createElement('input');box.type='checkbox';box.checked=projectSelected.has(video.id);box.onchange=()=>{box.checked?projectSelected.add(video.id):projectSelected.delete(video.id);render();};pick.append(box,document.createTextNode(' Select to send'));idea.append(pick);const problem=sendProblem(video);if(problem)idea.append(el('p',problem,'small send-problem'),hideButton(video));
+   const more=el('details');more.dataset.combinedDetail='idea:'+project.id+':'+video.id;more.open=openCombined.has(more.dataset.combinedDetail);more.append(el('summary','Give me more'),card(video,{includeId:false,scope:project.id}));idea.append(more);idea.onclick=event=>{if(!event.target.closest('button,a,summary,input,select,details'))openFullResult(video);};return idea;}));
+  // The same send bar in every project: tick posts, then choose where they belong.
+  if(matches.length){
+   const ids=matches.map(({video})=>video.id),chosen=ids.filter(id=>projectSelected.has(id)),bar=el('div',undefined,'coachlab-send-bar');
+   const label=el('label',undefined,'coachlab-selectall'),all=document.createElement('input');all.type='checkbox';all.checked=chosen.length===ids.length;all.onchange=()=>{for(const id of ids)all.checked?projectSelected.add(id):projectSelected.delete(id);render();};label.append(all,document.createTextNode(' Select all'));
+   const count=chosen.length?' ('+chosen.length+')':'',toPersonafy=el('button','Send selected to Personafy'+count),toLab=el('button','Send selected to CoachLab'+count,'secondary');
+   toPersonafy.disabled=!chosen.length;toLab.disabled=!chosen.length||!coachlab?.configured;
+   toPersonafy.onclick=()=>sendProjectPosts(project.id,'personafy',chosen);toLab.onclick=()=>sendProjectPosts(project.id,'coachlab',chosen);
+   const feedback=el('p',projectMessages.get(project.id)||'Sent posts leave this list. They stay under Sent posts in Research Results.','coachlab-feedback');feedback.setAttribute('role','status');
+   bar.append(label,toPersonafy,toLab,feedback);if(!coachlab?.configured)bar.append(el('span','CoachLab is not connected.','small'));slot.prepend(bar);
+  }
+  if(!matches.length)slot.append(el('p','No matches yet','small'));
   const combined=row.querySelector('.combined-ideas');combined.replaceChildren();appendCombinations(combined,project,videos);
  }
 }

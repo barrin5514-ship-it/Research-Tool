@@ -54,3 +54,16 @@ Gemini watches the real video and describes it. DeepSeek then sorts the post usi
 - If the graphics card is busy too, for example with Personafy, the post goes back in the queue and the batch says why.
 - To re-sort finished posts, tick **Re-sort finished posts with Gemini** as well. Nothing is re-sorted unless you tick it. A post keeps its old result until the new one is ready.
 - To compare old and new results without changing any post: `node --use-system-ca scripts/gemini-trial.mjs --yes <post codes>` (up to five).
+
+## Sent posts leave the Research Agent
+
+- A post sent to Personafy or CoachLab leaves every list here. Find it under **Research Results > Sent posts**, where **Bring back** shows it again. The copy that was sent is not removed.
+- Every project section has tick boxes, **Send selected to Personafy** and **Send selected to CoachLab**.
+- Fighting and workout posts go to CoachLab by themselves, about a minute after they are analyzed: posts matched to Martial Arts and Fitness, posts DeepSeek says belong in CoachLab, and posts saved in the collections bjj, counters and combos, and workouts. The switch is in Research Results, above "Suggested for CoachLab".
+- A send that fails stays visible with its reason. CoachLab sends are tried again after an hour. **Hide this post** removes one that can never be sent.
+- Posts picked for Personafy while a batch runs wait in line and go when it ends, with 20 seconds between posts.
+- CoachLab needs COACHLAB_URL and COACHLAB_IMPORT_TOKEN in the private .env file. The tool reads them itself, so it does not matter which launcher starts it.
+
+## Progress bars
+
+While anything is being analyzed or sent, a small card stays in the bottom corner of every page: the whole batch, each video with its current step, and each send, from 0 to 100. A sent post is confirmed with a green tick. Within a step the bar is an estimate based on how long that step usually takes; the steps and the counts are real. Click the heading to fold the card away.

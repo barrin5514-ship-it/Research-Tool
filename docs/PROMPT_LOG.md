@@ -1752,3 +1752,26 @@ Now: slideshows and photo posts are downloaded and analyzed whole. Five free Gem
 Real test: 10 of 10 posts analyzed, $0.0093. Then three of the same posts on a copy of the library with Gemini broken on purpose: 3 of 3 analyzed by the backup, $0.0034, with the same decisions from DeepSeek. The test found two more faults, both fixed: a bullet or accented letter on screen made the tool lose all on-screen text of that post (failing test first), and posts that were analyzed but only show posing were listed as "Skipped"; they now say "Done · reference only".
 
 Limits: the backup sees ten still pictures, not the moving video, so it can miss quick actions. It needs the graphics card, so it waits while Personafy uses it.
+
+## Sent posts leave, fight posts go to CoachLab, progress bars (26 Dec 2026)
+
+Owner request: a post sent to Personafy or CoachLab must leave the Research Agent; send to Personafy from the project sections; everything about fighting or working out goes to CoachLab; make sure all of it works on real posts. Added during the work: progress bars from 0 to 100 for analyzing and sending.
+
+Faults found and fixed:
+- DeepSeek's answer about where a post belongs was dropped when the result was saved, so nothing was ever suggested. 61 older answers were put back from the saved replies, free, after a backup of the library.
+- The launcher starts the tool without the .env file, so CoachLab was not connected at all. The tool now reads its CoachLab and Brave settings itself.
+- CoachLab refused posts that were not matched to Martial Arts and Fitness. Any analyzed post can be sent now.
+- A send to Personafy was refused while a batch ran. It now waits in a saved line.
+- Good short answers were hidden for a word like "API" or 15 words in a bullet (18 of 83 results). They show again.
+- A Muay Thai drill was skipped as "only a pose" although DeepSeek also said it belongs in CoachLab. That no longer counts as a pose.
+- The Send button under the suggestions stayed greyed out after ticking a post.
+- 30 titles from the Instagram export showed broken characters instead of emoji. They are repaired when shown; the saved text is unchanged.
+
+- A skipped post was sent to CoachLab with only the words "Skipped: visual reference". Skipped and waiting posts are never sent now. One such note is already in CoachLab (titled "Try this on the next sparring match") and has to be deleted there by hand.
+- A post put back with "Not reference" could not be run on its own.
+
+Real test: 13 fight posts analyzed for $0.0145 (13 of 13). 12 went to CoachLab by themselves; the other was a dress video saved in a fight collection and went to Personafy from the suggestion list, after waiting in line behind a batch. One of the 12 first had to be analyzed again (the drill above). Seven older fight posts were sent too, and CoachLab confirmed it has them. Bring back, Hide, sending again, and the project buttons for both places were each used on a real post.
+
+All tests passed (FULL_TEST_OUTPUT_20261226_SENDING.txt).
+
+Limits: bringing a post back does not remove the copy in CoachLab or Personafy. Three Personafy posts are gone from Instagram and can only be hidden.

@@ -51,6 +51,6 @@ export function olderView(older, { running = false, busy = false } = {}) {
 // Reference posts already sent, or handled before the hand-off was switched on, are left out.
 export function pickable(videos, { sent, waiting = [] }) {
   const ready = new Set(waiting), isReference = video => (video.collections || []).some(name => String(name).trim().toLowerCase() === 'reference');
-  const open = videos.filter(video => video.url && !sent.has(video.id));
+  const open = videos.filter(video => video.url && !video.sentTo && !sent.has(video.id));
   return [...open.filter(video => ready.has(video.id)), ...open.filter(video => !ready.has(video.id) && !isReference(video))];
 }
