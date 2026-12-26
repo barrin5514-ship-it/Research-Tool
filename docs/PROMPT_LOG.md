@@ -1775,3 +1775,5 @@ Real test: 13 fight posts analyzed for $0.0145 (13 of 13). 12 went to CoachLab b
 All tests passed (FULL_TEST_OUTPUT_20261226_SENDING.txt).
 
 Limits: bringing a post back does not remove the copy in CoachLab or Personafy. Three Personafy posts are gone from Instagram and can only be hidden.
+
+Follow-up the same day: the other 22 fight posts were analyzed. One complete DeepSeek answer was thrown away because a few stray characters came after it; the complete part is used now, everywhere DeepSeek answers are read. All 515 tests passed.

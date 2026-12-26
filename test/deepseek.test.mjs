@@ -41,3 +41,10 @@ test('a fighting drill labelled as only a pose is still analyzed, because it bel
  const drill=await reply(true);assert.equal(drill.skipReason,undefined);assert.equal(drill.summary,'A Muay Thai knee drill.');
  assert.equal((await reply(false)).skipReason,'visual_reference');
 });
+
+test('a complete answer followed by stray characters is used, not thrown away; a cut-off answer still is',async()=>{
+ const run=content=>createDeepSeekResearch({approved:true,apiKey:'stand-in-key',onUsage:async()=>{},fetcher:async()=>Response.json({usage:{prompt_tokens:10,completion_tokens:10},choices:[{message:{content}}]})})({job:{title:'Jab counter'},transcript:'Parry the jab, then chop the leg with a kick.'});
+ const good=JSON.stringify({summary:'A drill with a } and a \\" inside.',answers:sampleAnswers});
+ assert.match((await run(good+'</parameter>\n</invoke>')).summary,/^A drill/);
+ await assert.rejects(run(good.slice(0,-20)),/invalid research/);
+});

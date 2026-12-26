@@ -1,3 +1,4 @@
+import {parseModelJSON} from './model-json.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {DEEPSEEK_ENDPOINT,DEEPSEEK_RATES} from './deepseek.mjs';
 import {braveSearch} from './brave.mjs';
@@ -105,7 +106,7 @@ export class ClaimCheck{
  }
  // Turn the model's answer into safe records using only links that were actually supplied.
  readJudgments(content,claims,evidence){
-  let parsed;try{parsed=JSON.parse(content);}catch{throw Error('DeepSeek returned unreadable claim labels; usage was recorded');}
+  let parsed;try{parsed=parseModelJSON(content);}catch{throw Error('DeepSeek returned unreadable claim labels; usage was recorded');}
   const rows=Array.isArray(parsed?.claims)?parsed.claims:[];
   const allowed=new Map();for(const pack of evidence)for(const result of pack.results)allowed.set(result.link,result.title);
   const anyEvidence=evidence.some(pack=>pack.results.length>0);

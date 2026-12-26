@@ -1,3 +1,4 @@
+import {parseModelJSON} from './model-json.mjs';
 // Builds one short "apply this idea" plan with DeepSeek after an explicit cost confirmation.
 // The plan is saved per project idea, so reopening the dashboard never pays twice.
 import { randomUUID, createHash } from 'node:crypto';
@@ -159,7 +160,7 @@ export class ProjectApplyPlans {
       const usage = estimateDeepSeekCost(body.usage);
       await record(usage, body.choices?.[0]?.message?.content ?? null);
       let raw;
-      try { raw = JSON.parse(body.choices?.[0]?.message?.content); } catch { throw applyError('INVALID_PLAN_JSON', 'validation', 'DeepSeek did not return readable plan JSON.'); }
+      try { raw = parseModelJSON(body.choices?.[0]?.message?.content); } catch { throw applyError('INVALID_PLAN_JSON', 'validation', 'DeepSeek did not return readable plan JSON.'); }
       const normalized = normalizeApplyPlan(raw);
       const planRecord = { ...normalized, project: plan.project.name, idea: plan.idea, createdAt: new Date().toISOString() };
       try { this.store.saveApplyPlan({ projectId: plan.project.id, videoId: plan.videoId, plan: planRecord, usage }); } catch { throw applyError('SAVE_FAILED', 'save', 'The plan was received but could not be saved locally.'); }
