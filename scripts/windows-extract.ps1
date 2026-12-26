@@ -1,6 +1,8 @@
 # Speech takes one sound file. OCR takes every sampled picture at once, so Windows starts this program only once per video.
 param([ValidateSet('speech','ocr')][string]$Mode,[Parameter(Mandatory=$true)][string]$InputPath,[Parameter(ValueFromRemainingArguments=$true)][string[]]$MorePaths)
 $ErrorActionPreference='Stop'
+# Windows normally writes in an old alphabet, which turns a bullet or an accented letter into a broken character. UTF-8 keeps every letter.
+function Write-Utf8([string]$text) { $bytes=(New-Object Text.UTF8Encoding($false)).GetBytes($text); $out=[Console]::OpenStandardOutput(); $out.Write($bytes,0,$bytes.Length); $out.Flush() }
 $paths=@($InputPath)+@($MorePaths | Where-Object {$_})
 foreach ($path in $paths) { if (-not [IO.Path]::IsPathRooted($path)) { throw 'Absolute local input required' } }
 if ($Mode -eq 'speech') {
@@ -20,7 +22,7 @@ if ($Mode -eq 'speech') {
       if (-not $result) {break}
       $segments+=@{text=$result.Text;confidence=$result.Confidence}
     }
-    @{text=($segments.text -join ' ');segments=$segments;provider='Windows System.Speech'} | ConvertTo-Json -Depth 5 -Compress
+    Write-Utf8 (@{text=($segments.text -join ' ');segments=$segments;provider='Windows System.Speech'} | ConvertTo-Json -Depth 5 -Compress)
   } finally {$engine.Dispose()}
 } else {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -47,5 +49,5 @@ if ($Mode -eq 'speech') {
       } finally {$stream.Dispose()}
     } catch { $items+=@{text='';failed=$true} }
   }
-  @{items=@($items);provider='Windows.Media.Ocr'} | ConvertTo-Json -Depth 4 -Compress
+  Write-Utf8 (@{items=@($items);provider='Windows.Media.Ocr'} | ConvertTo-Json -Depth 4 -Compress)
 }
