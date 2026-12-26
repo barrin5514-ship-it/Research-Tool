@@ -1742,3 +1742,13 @@ Part 1. Every reference post that was in the library when the hand-off was set u
 Part 2. The next video downloads while the current one is analyzed, never two of the same step; Instagram requests stay 20 seconds apart. Time per step is shown in the last-run view. Apply plans are made only on a click. OCR reads all frames in one PowerShell program, at the same time as Whisper, and both are skipped when Gemini already gave the speech and on-screen text. The black-frame check judged every frame black; a failing test showed it, then it was fixed.
 
 Two more faults found on the way: Windows refused the OCR script on this laptop (script files are off by default), so OCR started without the right option read nothing; and a video waiting for its turn could still be sent to Gemini after the daily limit was reached. Both have tests. All tests passed (FULL_TEST_OUTPUT_20261225_OLDER_REFERENCES_AND_SPEED.txt).
+
+## Slideshows are analyzed, and a backup watches when Gemini cannot (26 Dec 2026)
+
+Owner report: a batch of three was skipped. Two were slideshows, which the tool did not support; the third stopped because Gemini's free day was used up. Owner request: fix it, add a backup that really watches the post and feeds DeepSeek, and test on 10 real posts for at most $0.10.
+
+Now: slideshows and photo posts are downloaded and analyzed whole. Five free Gemini models are tried in turn; a model that is used up rests until midnight in California. After that a vision model on this computer (qwen3-vl-4b, or 2b when graphics memory is short) describes pictures taken from the post, together with the speech and on-screen text, and DeepSeek sorts from that. If neither can run, the post goes back in the queue and the batch says why. A post over the 40-a-day backup download limit waits instead of failing. 55 older posts were put back in the queue, after a library backup.
+
+Real test: 10 of 10 posts analyzed, $0.0093. Then three of the same posts on a copy of the library with Gemini broken on purpose: 3 of 3 analyzed by the backup, $0.0034, with the same decisions from DeepSeek. The test found two more faults, both fixed: a bullet or accented letter on screen made the tool lose all on-screen text of that post (failing test first), and posts that were analyzed but only show posing were listed as "Skipped"; they now say "Done · reference only".
+
+Limits: the backup sees ten still pictures, not the moving video, so it can miss quick actions. It needs the graphics card, so it waits while Personafy uses it.

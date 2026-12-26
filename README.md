@@ -49,7 +49,8 @@ Gemini watches the real video and describes it. DeepSeek then sorts the post usi
 4. In My library, under Analysis options, choose **DeepSeek for every post**, then Start. The price is shown first. Free local analysis does not use Gemini.
 
 - Each description is saved, so a video is never sent twice. The copy uploaded to Google is deleted straight after.
-- If today's free limit is used up, the batch stops. Start another batch the next day to carry on.
-- If Gemini cannot read a video, the reason is shown on the post and the older method is used.
+- Slideshows and photo posts are analyzed too: every picture and video in the post is looked at.
+- When a Gemini model is busy or used up for today, the next free one is tried (`GEMINI_MORE_MODELS`). After that a vision model on this computer (LM Studio, `qwen3-vl-4b-instruct`) looks at pictures from the post and describes them for DeepSeek. The post says which one was used.
+- If the graphics card is busy too, for example with Personafy, the post goes back in the queue and the batch says why.
 - To re-sort finished posts, tick **Re-sort finished posts with Gemini** as well. Nothing is re-sorted unless you tick it. A post keeps its old result until the new one is ready.
 - To compare old and new results without changing any post: `node --use-system-ca scripts/gemini-trial.mjs --yes <post codes>` (up to five).
