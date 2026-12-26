@@ -135,7 +135,7 @@ export function settingsModel(state = {}) {
     coachlab: state.coachlab?.configured ? 'Configured' : 'Not configured',
     brave: state.braveConfigured ? 'Configured' : 'Not configured',
     sync: state.savedSync?.enabled ? 'On' : 'Off',
-    handoff: state.referenceHandoff?.enabled ? 'On' : 'Off',
+    handoff: state.referenceHandoff?.enabled ? 'On' : 'Off' + (state.referenceHandoff?.offReason ? '. ' + state.referenceHandoff.offReason : ''),
     queue: state.queue?.running || state.queue?.active > 0 ? 'Running' : 'Idle',
   };
 }

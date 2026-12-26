@@ -42,7 +42,7 @@ export async function acquireReference(job,{directory,browser,fetcher=fetch,publ
  const answer=(files,method,extra={})=>({files,expected,kinds,complete:files.length===expected,method,meta,reason:null,...extra});
  const stillOn=()=>{if(!active())throw Error('Hand-off was turned off.');};
  publicFetcher??=(await loadPersonafyModule('public-fetch.ts')).publicFetch;
- const download=async(url,limit)=>{const result=await publicFetcher(url,{maxBytes:limit,timeoutMs:90000,headers:{accept:'image/*,video/*,application/octet-stream'}});if([401,403,429].includes(result.status))throw stop('a media server refused the download (401, 403 or 429)');if(Number(result.headers?.['content-length'])>result.bytes?.length)throw Error('The media download was incomplete.');if(result.status!==200||!result.bytes?.length)throw Error('The public media download was refused.');return result.bytes;};
+ const download=async(url,limit)=>{const result=await publicFetcher(url,{maxBytes:limit,timeoutMs:90000,headers:{accept:'image/*,video/*,application/octet-stream'}});/* "Too many requests" is a warning. A plain refusal (401, 403) is usually one old or private file, so only this post fails. */if(result.status===429)throw stop('a media server said there were too many requests (429)');if(Number(result.headers?.['content-length'])>result.bytes?.length)throw Error('The media download was incomplete.');if(result.status!==200||!result.bytes?.length)throw Error('The public media download was refused.');return result.bytes;};
 
  // 2. Download exactly the files Instagram lists for this post. Pictures belonging to
  // other posts are never looked at, because nothing is collected from the page itself.
@@ -68,7 +68,7 @@ export async function acquireReference(job,{directory,browser,fetcher=fetch,publ
  try{
   const response=await fetcher('http://127.0.0.1:9100/',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify({url:source.url,downloadMode:'auto',videoQuality:'1080',filenameStyle:'basic',alwaysProxy:false})});
   const payload=JSON.parse((await bounded(response,65536)).toString('utf8'));
-  if(payload.status==='error'){if(/rate|login|challenge|captcha|forbidden/i.test(payload.error?.code||''))throw stop('the Cobalt downloader reported a login or rate limit');throw Error('Cobalt could not download this post.');}
+  /* Cobalt never uses the owner's sign-in, so its refusals say nothing about the account: this post fails and the next one is tried. */if(payload.status==='error')throw Error('Cobalt could not download this post.');
   const items=payload.status==='picker'?payload.picker:typeof payload.url==='string'?[{url:payload.url}]:[];
   if(!Array.isArray(items)||items.length!==expected){problems.push('Cobalt returned '+(items?.length||0)+' item(s), but Instagram says this post has '+expected+'.');}
   else{

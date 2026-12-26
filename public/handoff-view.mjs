@@ -36,6 +36,17 @@ export function firstTurn(ids, limit = SEND_LIMIT) {
   return { now, later, note: later.length ? ` ${later.length} more are still ticked. Press Send again when these finish.` : '' };
 }
 
+// The "Send older references" block: how many wait, and what one press does. The count is always shown before anything is sent.
+export function olderView(older, { running = false, busy = false } = {}) {
+  const count = older?.count || 0, now = Math.min(count, older?.perRun || 30), gap = older?.gapSeconds || 20;
+  const posts = n => n + ' older reference post' + (n === 1 ? '' : 's');
+  return {
+    text: !count ? 'No older reference posts are waiting.' : posts(count) + (count === 1 ? ' is' : ' are') + ' waiting to be sent.' + (older.failedBefore ? ' ' + older.failedBefore + ' of them failed before and go last.' : ''),
+    confirm: 'Send ' + now + ' of ' + posts(count) + ' now, one at a time, ' + gap + ' seconds apart? It takes at least ' + Math.max(1, Math.ceil((now - 1) * gap / 60)) + ' minutes. No AI calls. Press Stop sending at any time; the next press carries on.',
+    disabled: !count || running || busy,
+  };
+}
+
 // Posts that can be picked for Personafy: reference posts still waiting come first, then everything else.
 // Reference posts already sent, or handled before the hand-off was switched on, are left out.
 export function pickable(videos, { sent, waiting = [] }) {

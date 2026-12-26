@@ -150,6 +150,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         store.recordDestinationFeedback({videoId:video.id,destination,action,reason:suggestion?.reason||'',example:((video.result?.title||video.title||'')+' — '+String(video.result?.summary||'')).slice(0,480)});
         return send(200,{message:'Correction saved. Future analyses will use it as an example.'});
       }
+      // The page shows the count first; a run starts only from the confirming press.
+      if(path==='/api/reference-handoff/older'){if(body.confirmed!==true)throw Error('Check the number of older posts, then confirm.');if(sync.running||wishlist.running)throw Error('Wait for the current sync or price check to finish.');return send(200,await referenceHandoff.sendOlder());}
       if(path==='/api/reference-handoff/retry'){if(sync.running||wishlist.running)throw Error('Wait for current sync or price checks to finish.');return send(200,await referenceHandoff.retry(body.id));}
       if(path==='/api/stop'&&referenceHandoff.running){referenceHandoff.stop();return send(200,{message:'Reference hand-off will stop safely.'});}
       if(referenceHandoff.running)throw Error('Wait for the reference hand-off to finish.');

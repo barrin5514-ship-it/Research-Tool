@@ -934,3 +934,6 @@ html[data-theme="dark"] button:disabled {
 .handoff-failed { color: #ff9d9d; }
 .handoff-incomplete { color: #ffd479; }
 .handoff-waiting, .handoff-sending-now { color: #9fd8ff; }
+.handoff-off { overflow-wrap: anywhere; }
+.older-references { margin: 14px 0; }
+#older-references-confirm { margin-top: 10px; }

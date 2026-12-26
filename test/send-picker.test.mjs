@@ -30,7 +30,7 @@ test('waiting reference posts are listed first for sending; sent and long-handle
   assert.deepEqual(pickable(videos, { sent: new Set(['SentRef', 'SentPlain']), waiting: ['NewRef'] }).map(v => v.id), ['NewRef', 'Plain']);
 });
 
-test('the hand-off says which reference posts are waiting, leaving out ones from before it was switched on', async t => {
+test('the hand-off says which reference posts are waiting, older ones included', async t => {
   const store = new LibraryStore(':memory:');
   const root = await mkdtemp(join(tmpdir(), 'waiting-'));
   t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
@@ -40,7 +40,7 @@ test('the hand-off says which reference posts are waiting, leaving out ones from
   handoff.configure(true);
   handoff.configure(false);
   add('NewRef', [' Reference ']); add('Plain', ['Tech']);
-  assert.deepEqual((await handoff.status()).waiting, ['NewRef']);
+  assert.deepEqual((await handoff.status()).waiting.sort(), ['NewRef', 'OldRef']);
   handoff.save({ code: 'NewRef', url: 'https://www.instagram.com/p/NewRef/', status: 'Failed', files: [], manual: true });
-  assert.deepEqual((await handoff.status()).waiting, []);
+  assert.deepEqual((await handoff.status()).waiting, ['OldRef']);
 });

@@ -161,6 +161,8 @@ export class LibraryStore {
     if (status === 'completed' && (!result?.summary || !result?.provenance)) throw new Error('Completed research requires summary and provenance');
     this.db.prepare("UPDATE videos SET status=?,result_json=?,updated_at=?,error=?,review_status='New' WHERE id=?")
       .run(status, JSON.stringify(result), now, status==='failed'?'ANALYSIS_FAILED':null, id);
+    // Tells the hand-off about a post that turned out to be a picture or pose to copy. A problem there must never undo the saved result.
+    if (result?.skipReason === 'visual_reference') try { this.onVisualReference?.(id); } catch { /* the older-posts button still finds it */ }
     if (result?.extraction?.mediaFreedBytes > 0) this.recordCleanup(id, result.extraction.mediaFreedBytes, now);
   }
   fail(id, error, now = Date.now()) {

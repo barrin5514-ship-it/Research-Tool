@@ -2,7 +2,9 @@ import {normalizeAnswers,ANSWER_KEYS} from './answer-format.mjs';
 export const collectionKey=name=>String(name).trim().toLowerCase();
 export function combinationSources(videos,project,excluded=[]){return dashboardVideos(videos).filter(v=>!isReferenceCollection(v)&&!collectionExcluded(v,excluded)&&!visualReference(v)&&v.status!=='running'&&v.result?.summary?.trim()&&(v.result.provenance?.provider==='deepseek'||(v.result.provenance?.provider==='local'&&v.result.extraction?.visionStatus==='analyzed'))).flatMap(v=>{const recommendations=(v.result.recommendations||[]).filter(r=>r.application?.trim()&&recommendationProject(r,[project]));return recommendations.length?[{videoId:v.id,summary:shortSummary(v),recommendations:recommendations.map(r=>({application:r.application,difficulty:r.difficulty||'',estimatedCost:r.estimatedCost||'',risks:r.risks||''}))}]:[];});}
 export function isReferenceCollection(video){return (video.collections||[]).some(name=>collectionKey(name)==='reference');}
-export function collectionExcluded(video,excluded=[]){return !video.researchOverride&&(video.collections||[]).some(name=>excluded.some(item=>collectionKey(item)===collectionKey(name)));}
+// Posts in "reference" are pictures to copy, so they never go to Gemini, DeepSeek or the local AI, whatever the exclusion list says.
+// Only the owner's own "Not reference" (researchOverride) changes that.
+export function collectionExcluded(video,excluded=[]){return !video.researchOverride&&(isReferenceCollection(video)||(video.collections||[]).some(name=>excluded.some(item=>collectionKey(item)===collectionKey(name))));}
 export function visualReference(video){return !video.researchOverride&&video.result?.skipReason==='visual_reference';}
 export function researchCounts(videos,excluded){const counts=demoCounts(videos,excluded);return {excluded:counts.excluded,remaining:counts.left};}
 export function shortSummary(video){

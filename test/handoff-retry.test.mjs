@@ -103,10 +103,10 @@ test('inside one post there is a pause before the page is opened a second time',
   assert.deepEqual(order, ['read page', 'pause', 'open page again']);
 });
 
-test('the real hand-off asks for a 15 second pause inside each post', async t => {
+test('the real hand-off asks for a 20 second pause inside each post', async t => {
   const x = await setup(t, { codes: ['One'], acquire: async (job, options) => { await options.pause(); return goodDownload(job, options); } });
   await x.retry('all');
-  assert.deepEqual(x.waits, [15_000]);
+  assert.deepEqual(x.waits, [20_000]);
 });
 
 test('an Instagram warning stops the retry, keeps the rest untouched, and says what was seen', async t => {

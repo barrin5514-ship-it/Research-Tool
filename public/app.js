@@ -8,7 +8,7 @@ import {INPUT_LIMITS,validateImportFile} from './input-limits.mjs';
 import {nextBatch,finishedWithoutGemini} from './batch-preview.mjs';
 import {switchKey,postJson} from './sync-controls.mjs';
 // Status words and the "hide sent" filter for the hand-off list.
-import {handoffLabel,filterHandoffs,handoffFilterText,firstTurn,pickable} from './handoff-view.mjs';
+import {handoffLabel,filterHandoffs,handoffFilterText,firstTurn,pickable,olderView} from './handoff-view.mjs';
 import {thumbnailNode} from './thumbnail-view.mjs';
 import {savedRecipes} from './recipes.mjs';
 import {mountRecipes} from './recipes-view.mjs';
@@ -99,6 +99,10 @@ let handoffSwitchKey=null;
 $('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked,backfill:$('reference-handoff-backfill').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
 $('reference-handoff-filter').onchange=()=>render();
 $('reference-handoff-stop').onclick=()=>action('/api/stop').then(()=>message('Stopping. It can take up to a minute to finish the current step.')).catch(()=>{});
+// Older references: the first press shows how many would be sent; only the second press starts.
+$('older-references-send').onclick=()=>{$('older-references-confirm').hidden=false;$('older-references-yes').focus();};
+$('older-references-no').onclick=()=>{$('older-references-confirm').hidden=true;$('older-references-send').focus();};
+$('older-references-yes').onclick=()=>{$('older-references-confirm').hidden=true;action('/api/reference-handoff/older',{confirmed:true}).then(r=>message(r.message)).catch(()=>{});};
 $('reference-handoff-retry-all').onclick=()=>action('/api/reference-handoff/retry',{id:'all'}).then(r=>message(r.message)).catch(()=>{});
 $('send-personafy-references').onclick=()=>sendDestination('personafy_reference');
 $('send-coachlab-suggestions').onclick=()=>sendDestination('coachlab');
@@ -109,7 +113,7 @@ $('personafy-refresh-preview').onclick=()=>action('/api/posts/enrich',{repair:tr
 $('personafy-load-meta').onclick=()=>action('/api/posts/enrich',{missing:true}).then(result=>message(result.message)).catch(error=>{message(error.message);$('personafy-meta-status').textContent=error.message;});
 $('personafy-send-selected').onclick=async()=>{const ids=[...personafySelected];if(!ids.length){personafyMessage='Choose at least one post first.';syncPersonafySelectAll();message(personafyMessage);return;}$('personafy-send-status').textContent='Sending to Personafy…';const turn=firstTurn(ids);try{const result=await action('/api/reference-handoff/send',{ids:turn.now});personafyMessage=result.message+turn.note;for(const id of turn.now)personafySelected.delete(id);message(personafyMessage);}catch(error){personafyMessage=error.message;message(personafyMessage);}personafyPickFingerprint='';render();};
 function renderPersonafyPicker(doneCodes){
- const videos=pickable(state.videos,{sent:doneCodes,waiting:state.referenceHandoff?.waiting}).slice(0,60);
+ const videos=pickable(state.videos,{sent:doneCodes,/* Older references have their own button, so they fill at most half of this list. */waiting:(state.referenceHandoff?.waiting||[]).slice(0,30)}).slice(0,60);
  const fingerprint=JSON.stringify(videos.map(video=>[video.id,video.title,video.thumbnailUrl]));
  if(fingerprint!==personafyPickFingerprint){personafyPickFingerprint=fingerprint;$('personafy-pick-list').replaceChildren(...videos.map(video=>{const wrap=el('div',undefined,'personafy-pick-wrap');const label=el('label',undefined,'personafy-pick-row');const box=document.createElement('input');box.type='checkbox';box.dataset.videoId=video.id;box.checked=personafySelected.has(video.id);box.onchange=()=>{personafyMessage='';if(box.checked)personafySelected.add(video.id);else personafySelected.delete(video.id);syncPersonafySelectAll();};label.append(box,thumbnailNode(document,video.thumbnailUrl),el('span',(video.result?.title||video.title||'Saved post').slice(0,90)));const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';wrap.append(label,open);return wrap;}));if(!videos.length)$('personafy-pick-list').append(el('p','No other posts are available.','small'));}
  syncPersonafySelectAll();
@@ -154,8 +158,13 @@ function renderReferenceHandoff(value){
  $('reference-handoff-status').textContent=value.message+' Sent: '+value.sent+', Failed: '+value.failed+', Incomplete: '+value.incomplete+' \u00b7 Last Instagram sync: '+(value.lastSynced?new Date(value.lastSynced).toLocaleString():'Never')+'.';
  const busyElsewhere=state.queue.running||state.queue.active>0||state.rechecks?.running||state.combining?.running||state.savedSync?.running;
  const disabled=!value.enabled||value.running||busyElsewhere;
+ // When the hand-off is off, say so and say why, instead of leaving only an empty tick box.
+ $('reference-handoff-off').hidden=value.enabled;$('reference-handoff-off').textContent=value.enabled?'':'The automatic hand-off is off. Why: '+value.offReason;
+ const older=olderView(value.older,{running:value.running,busy:busyElsewhere});
+ $('older-references-count').textContent=older.text;$('older-references-question').textContent=older.confirm;
+ $('older-references-send').disabled=$('older-references-yes').disabled=older.disabled;if(older.disabled)$('older-references-confirm').hidden=true;
  // Say why Retry is greyed out instead of leaving a dead button.
- $('reference-handoff-hint').textContent=value.running?'Sending now, about one post a minute. Retry is off until this finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
+ $('reference-handoff-hint').textContent=value.running?'Sending now, slowly on purpose. Retry is off until this finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
  for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;
  $('reference-handoff-retry-all').disabled=disabled||!items.some(r=>r.status!=='Done');
  $('reference-handoff-stop').disabled=!value.running;

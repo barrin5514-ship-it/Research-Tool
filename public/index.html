@@ -145,8 +145,16 @@
 <p id="personafy-reference-status" class="small" role="status"></p>
 </section>
 <hr>
-<label><input id="reference-handoff-enabled" type="checkbox"> Send new reference posts to Personafy</label><label><input id="reference-handoff-backfill" type="checkbox"> Also send older reference posts (already in the collection before the hand-off was switched on), in the places each check has left</label><button id="reference-handoff-save" class="secondary">Save hand-off setting</button>
+<label><input id="reference-handoff-enabled" type="checkbox"> Send new reference posts to Personafy</label><label><input id="reference-handoff-backfill" type="checkbox"> Also send older reference posts (already in your library) by themselves, in the places each check has left</label><button id="reference-handoff-save" class="secondary">Save hand-off setting</button>
 <p class="small">Off until you turn it on. Also enable Auto-sync saved posts above. Copies media to the hand-off folder; it does not import into or change Personafy. Reference posts remain excluded from research. No AI calls.</p>
+<p id="reference-handoff-off" class="notice handoff-off" role="status" hidden></p>
+<section class="older-references" aria-labelledby="older-references-heading">
+<h4 id="older-references-heading">Older references</h4>
+<p id="older-references-count" role="status"></p>
+<p class="small">Posts in your “reference” collection, and posts marked as visual references, that Personafy does not have yet. Posts you marked “Not a reference” are left out.</p>
+<button id="older-references-send" class="secondary" type="button">Send older references to Personafy</button>
+<div id="older-references-confirm" hidden><p id="older-references-question"></p><button id="older-references-yes" type="button">Yes, send them</button> <button id="older-references-no" class="secondary" type="button">Cancel</button></div>
+</section>
 <p id="reference-handoff-status" role="status"></p><p id="reference-handoff-folder" class="small"></p>
 <h4>Hand-off status</h4>
 <p class="small">Sent means the real files are in the hand-off folder. It does not mean Personafy has imported them.</p>
