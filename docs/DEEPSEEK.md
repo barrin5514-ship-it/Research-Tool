@@ -20,7 +20,7 @@ On the frame path, up to six frames are sent as JPEG data inside the request, at
 
 ## Other DeepSeek calls
 
-Apply-this-project plans, combined plans, project re-checks and claim checks also call DeepSeek. They send text only. A matched analysis can create apply plans automatically, which adds calls. Claim checks also use Brave Search. Hand-off, saved-post sync and caption loading make no AI calls.
+Apply-this-project plans, combined plans, project re-checks and claim checks also call DeepSeek. They send text only. Apply plans are made only when you press **Apply this**, after a cost preview. Claim checks also use Brave Search. Hand-off, saved-post sync and caption loading make no AI calls.
 
 ## Configuration
 

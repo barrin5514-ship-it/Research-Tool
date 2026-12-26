@@ -1732,3 +1732,13 @@ Owner request: add Gemini as the video analysis step, because the old method str
 ## Gemini 3.8 first, 3.6 only when 3.8 is overloaded (25 Dec 2026)
 
 Owner request: always have a fallback. Each video tries gemini-3.8-flash first. If it is overloaded or does not answer, gemini-3.6-flash gets the same uploaded copy at once, and the next video tries 3.8 again. Daily limits, a bad key and refused videos are handled as before. The post shows which model wrote the description. Set by GEMINI_MODEL and GEMINI_FALLBACK_MODEL (off switches it off). All 463 tests passed. Proven on one real video while 3.8 was overloaded.
+
+## Older references reach Personafy, and faster video analysis (25 Dec 2026)
+
+Owner request, built from the written spec without a separate BMAD approval step. Fake data in tests and no paid calls.
+
+Part 1. Every reference post that was in the library when the hand-off was set up counted as already handled, although it was never checked against Personafy. A failing test showed it; now only a good copy in Personafy or a valid finished hand-off counts. New button for older references (count first, at most 30 per press, 20 seconds apart, carries on, no AI). Visual references are queued by themselves while the hand-off is on. Only an Instagram login or security warning switches the hand-off or auto-sync off, and the page says why it is off. A read-only count found 806 older posts waiting. None were sent.
+
+Part 2. The next video downloads while the current one is analyzed, never two of the same step; Instagram requests stay 20 seconds apart. Time per step is shown in the last-run view. Apply plans are made only on a click. OCR reads all frames in one PowerShell program, at the same time as Whisper, and both are skipped when Gemini already gave the speech and on-screen text. The black-frame check judged every frame black; a failing test showed it, then it was fixed.
+
+Two more faults found on the way: Windows refused the OCR script on this laptop (script files are off by default), so OCR started without the right option read nothing; and a video waiting for its turn could still be sent to Gemini after the daily limit was reached. Both have tests. All tests passed (FULL_TEST_OUTPUT_20261225_OLDER_REFERENCES_AND_SPEED.txt).

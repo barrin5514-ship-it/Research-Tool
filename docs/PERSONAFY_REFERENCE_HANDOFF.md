@@ -1,6 +1,6 @@
 # Personafy reference hand-off
 
-Last updated: 2026-11-28. The Research Tool copies a post's **actual photo and video files** into a folder that Personafy can read.
+Last updated: 2026-12-25. The Research Tool copies a post's **actual photo and video files** into a folder that Personafy can read.
 
 ## Where it writes
 
@@ -94,14 +94,22 @@ A post that fails becomes Incomplete in both indexes. A complete, untouched send
 **Automatic hand-off** needs **Send new reference posts to Personafy** turned on. It runs first during **Sync now** or scheduled auto-sync. Auto-sync schedules once or twice a day while the tool is running; it does not wake the laptop.
 
 - It opens the saved collection named `reference` and reads at most 30 posts per run, including retries, with 4.5-second scroll pauses.
-- It stops at the first post already handled: any Instagram code in Personafy's database (even without a good copy), a reference post that was already in the library when hand-off was first set up, or a verified Done copy.
+- A post counts as handled only when Personafy has a good copy of it, or this tool's own hand-off is Done and its files are valid. Being in the library when the hand-off was first set up no longer counts (changed 2026-12-25).
 - A Failed or Incomplete post from the automatic hand-off is retried automatically once, on the next run. After that, use **Retry**.
+
+## Older references
+
+**Send older references to Personafy** sends posts that are already in the library: the `reference` collection, and posts marked as visual references. The count is shown first. Posts marked "Not a reference" and posts Personafy already has are left out. One press sends at most 30, 20 seconds apart. Press again to carry on. It makes no AI calls and works while the automatic hand-off is off.
+
+While the hand-off is on, a post that research marks as a visual reference is queued for the next check.
+
+Only an Instagram login or security warning switches the hand-off or auto-sync off. Any other problem is shown, and the next check tries again. While the hand-off is off, the page says why.
 
 ## Retry, pacing and the list
 
 **Retry** (one post) and **Retry all not sent** need the automatic switch on and handle at most 30 posts. A post you picked yourself is retried even if Personafy already has it. An automatic record is not downloaded again if Personafy has it, and its reason says so. Pressing Retry also clears an earlier **Stop sending**.
 
-Every hand-off, including hand-picked sends and retries, goes at a slow pace: **one minute between posts**, and **15 seconds** before a post's page is opened a second time (only to record a single video). This lowers the rate of requests. It does not make automated access invisible or risk-free.
+Every hand-off, including hand-picked sends and retries, goes at a slow pace: **one minute between posts** (**20 seconds** for older references), and **20 seconds** before a post's page is opened a second time (only to record a single video). This lowers the rate of requests. It does not make automated access invisible or risk-free.
 
 A run stops at the first Instagram warning, when the tool's own browser is busy, or after **three posts in a row save nothing**. The line above the list shows progress, then how many were sent and why a run stopped.
 

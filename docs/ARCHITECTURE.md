@@ -40,11 +40,11 @@ flowchart LR
 
 **Import.** Export files and pasted links add posts with their collection names. Importing never starts analysis.
 
-**Sync.** **Sync now**, or auto-sync once or twice a day while the server runs, reads Saved → All posts. It stops at the first post already in the library and reads at most 30. If it found new posts, it opens up to 20 named collections and records each collection that contains them. Each collection is read only until the first post that is not new. Collection filters, exclusions and batch-by-collection use those names. Sync never starts analysis. A login, CAPTCHA, security warning or rate limit, or any other failed read, turns auto-sync off and imports nothing from that sync.
+**Sync.** **Sync now**, or auto-sync once or twice a day while the server runs, reads Saved → All posts. It stops at the first post already in the library and reads at most 30. If it found new posts, it opens up to 20 named collections and records each collection that contains them. Each collection is read only until the first post that is not new. Collection filters, exclusions and batch-by-collection use those names. Sync never starts analysis. A failed read imports nothing from that sync. Only a login, CAPTCHA, security warning or rate limit turns auto-sync off; after any other problem the next check tries again.
 
-**Batches.** 3, 5, 10 or 25 videos, or one chosen post, run one at a time with at least 20 seconds after each. Excluded collections are skipped. See `docs/DEEPSEEK.md` for what is sent and when frames are included.
+**Batches.** 3, 5, 10 or 25 videos, or one chosen post, run with one download and one analysis at a time: the next video downloads while the current one is analyzed. Instagram requests stay at least 20 seconds apart. Gemini goes first when it is used; Whisper and OCR run only for what it did not give. The time of each step is shown in the last-run view. Excluded collections are skipped. See `docs/DEEPSEEK.md` for what is sent and when frames are included.
 
-**Hand-off.** Real photo and video files go to the hand-off folder, about one post a minute. A post is Done only when the files match the item list in Instagram's own data for that post. It runs for posts you pick, when you press Retry, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
+**Hand-off.** Real photo and video files go to the hand-off folder, about one post a minute (20 seconds apart for older references). A post is Done only when the files match the item list in Instagram's own data for that post. It runs for posts you pick, when you press Retry, or first during a sync when enabled. The contract is in `docs/PERSONAFY_REFERENCE_HANDOFF.md`.
 
 ## Boundaries
 
