@@ -156,6 +156,30 @@ function renderResearchSendTools(){const all=$('research-select-all');if(all)all
 async function sendResearchTo(kind){const ids=[...researchSelected];if(!ids.length){researchMessage='Choose at least one result first.';syncResearchSelectAll();return;}const label=kind==='personafy'?'Personafy':'CoachLab';$('research-send-status').textContent='Sending to '+label+'…';const turn=firstTurn(ids);try{researchMessage=await sendPosts(kind,turn.now)+turn.note;for(const id of turn.now)researchSelected.delete(id);syncResearchSelectAll();message(researchMessage);}catch(error){researchMessage=error.message;syncResearchSelectAll();}}
 async function runSavedResult(video,button,feedback){button.disabled=true;try{const preview=await action('/api/posts/analyze/preview',{id:video.id});if(window.confirm('Run again using saved text and current projects? Estimated DeepSeek cost: $'+preview.estimatedUSD.toFixed(4)+'.')){await action('/api/posts/analyze/confirm',{token:preview.token,confirmed:true});feedback.textContent='Analysis saved. Reopen the result to see the latest answers.';}else feedback.textContent='Cancelled. No paid call made.';}catch(error){feedback.textContent=error.message;}finally{button.disabled=savedRunState(state.videos.find(v=>v.id===video.id)||video,state).disabled;}}
 let handoffFingerprint='';
+// Select only visible unsent handoffs. The owner can restore them without sending anything.
+function updateTrashSelection(){
+  const boxes=[...document.querySelectorAll('#reference-handoff-list input[data-trash-id]:not(:disabled)')];
+  const count=boxes.filter(box=>box.checked).length;
+  const all=$('handoff-select-all');
+  all.disabled=!boxes.length;
+  all.checked=!!count&&count===boxes.length;
+  all.indeterminate=count>0&&count<boxes.length;
+  $('handoff-trash-selected').disabled=!count;
+  $('handoff-trash-selected').textContent=count?'Trash selected ('+count+')':'Trash selected';
+}
+async function trashHandoffs(ids){
+  if(!ids.length||!window.confirm('Move '+ids.length+' unsent post(s) to Trash? This hides them from the library and handoff list. You can restore them later. No files will be deleted.'))return;
+  try{
+    const result=await action('/api/reference-handoff/trash',{ids,confirmed:true});
+    message(result.message);
+    $('trash-heading').parentElement.open=true;
+  }catch{/* The dashboard already shows the error. */}
+}
+$('handoff-select-all').onchange=event=>{
+  for(const box of document.querySelectorAll('#reference-handoff-list input[data-trash-id]'))box.checked=event.target.checked;
+  updateTrashSelection();
+};
+$('handoff-trash-selected').onclick=()=>trashHandoffs([...document.querySelectorAll('#reference-handoff-list input[data-trash-id]:checked')].map(box=>box.dataset.trashId));
 // The hand-off switches are redrawn only when their saved values change (owner, 20 Dec 2026).
 let handoffSwitchKey=null;
 $('reference-handoff-save').onclick=()=>action('/api/reference-handoff/settings',{enabled:$('reference-handoff-enabled').checked,backfill:$('reference-handoff-backfill').checked}).then(()=>message('Reference hand-off setting saved.')).catch(()=>{});
@@ -224,19 +248,39 @@ function renderReferenceHandoff(value){
    open.href=item.url;open.target='_blank';open.rel='noopener noreferrer';
    row.append(link,open);
    const when=item.status==='Done'?(item.savedAt?'Sent '+new Date(item.savedAt).toLocaleString():'Sent'):(item.lastAttempt?'Last tried '+new Date(item.lastAttempt).toLocaleString():'Not tried yet');
-   row.append(el('p',item.status==='Done'?'Files are in the hand-off folder.':item.reason||'No reason was recorded.','small'),el('p',item.code+' \u00b7 '+when,'small'));
+   // An old redirect is not proof of deletion. Explain what each choice does.
+   const reason=/Instagram redirected this link/i.test(item.reason||'')
+     ? 'Instagram redirected this link. Removal is unconfirmed. Retry later or move it to Trash to hide it.'
+     : item.reason||'No reason was recorded.';
+   row.append(el('p',item.status==='Done'?'Files are in the hand-off folder.':reason,'small'),el('p',item.code+' \u00b7 '+when,'small'));
    if(item.status!=='Done'){
     const retry=el('button','Retry','secondary');
     retry.dataset.referenceRetry=item.code;
     retry.onclick=()=>action('/api/reference-handoff/retry',{id:item.code}).then(r=>message(r.message)).catch(()=>{});
     row.append(retry);
+    // A redirect alone does not prove removal. Only the owner's confirmation moves it.
+    {
+      // Keep the controls visible while sending so the owner knows where to find them.
+      const box=document.createElement('input');
+      box.disabled=Boolean(value.running);
+      box.type='checkbox';box.dataset.trashId=item.code;
+      box.setAttribute('aria-label','Select for Trash '+item.code);
+      box.onchange=updateTrashSelection;
+      row.prepend(box);
+      const trash=el('button','Move to Trash','secondary');
+      trash.disabled=Boolean(value.running);
+      trash.type='button';trash.onclick=()=>trashHandoffs([item.code]);
+      row.append(trash);
+    }
    }
    return row;
   }));
   if(!shown.length)$('reference-handoff-list').append(el('p',items.length?'No posts match this view.':'Nothing has been handed off yet.','small'));
   $('reference-handoff-count').textContent=handoffFilterText(items,filter);
-  renderPersonafyPicker(new Set(items.filter(item=>item.status==='Done').map(item=>item.code)));
+  updateTrashSelection();
  }
+ // Preview and verification changes can arrive while the handoff records stay the same.
+ renderPersonafyPicker(new Set(items.filter(item=>item.status==='Done').map(item=>item.code)));
  $('reference-handoff-folder').textContent=value.root;
  // The progress or result message comes first, so it is clear whether anything is happening.
  $('reference-handoff-status').textContent=value.message+' Sent: '+value.sent+', Failed: '+value.failed+', Incomplete: '+value.incomplete+' \u00b7 Last Instagram sync: '+(value.lastSynced?new Date(value.lastSynced).toLocaleString():'Never')+'.';
@@ -248,7 +292,7 @@ function renderReferenceHandoff(value){
  $('older-references-count').textContent=older.text;$('older-references-question').textContent=older.confirm;
  $('older-references-send').disabled=$('older-references-yes').disabled=older.disabled;if(older.disabled)$('older-references-confirm').hidden=true;
  // Say why Retry is greyed out instead of leaving a dead button.
- $('reference-handoff-hint').textContent=value.running?'Sending now, slowly on purpose. Retry is off until this finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
+ $('reference-handoff-hint').textContent=value.running?'Sending now. Retry and Trash are available when sending finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
  for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;
  $('reference-handoff-retry-all').disabled=disabled||!items.some(r=>r.status!=='Done');
  $('reference-handoff-stop').disabled=!value.running;

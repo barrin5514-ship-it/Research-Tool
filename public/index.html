@@ -162,9 +162,14 @@
 <div class="handoff-tools">
   <label for="reference-handoff-filter">Show</label>
   <select id="reference-handoff-filter"><option value="hide-sent" selected>Hide sent (needs attention)</option><option value="all">All posts</option><option value="sent">Sent only</option><option value="failed">Failed only</option><option value="incomplete">Incomplete only</option></select>
+  <!-- Only the visible unsent rows can be selected for manual Trash. -->
+  <label><input type="checkbox" id="handoff-select-all"> Select unsent shown</label>
+  <button type="button" class="secondary" id="handoff-trash-selected" disabled>Trash selected</button>
   <button id="reference-handoff-retry-all" class="secondary" type="button">Retry all not sent</button>
   <button id="reference-handoff-stop" class="secondary" type="button">Stop sending</button>
 </div>
+  <button id="verify-posts" class="secondary" type="button">Check flagged Instagram links</button>
+  <details><summary id="trash-heading">Instagram checks and Trash</summary><div id="post-checks"></div></details>
 <p id="reference-handoff-hint" class="small" role="status"></p>
 <p id="reference-handoff-count" class="small"></p>
 <div id="reference-handoff-list"></div>
@@ -176,8 +181,6 @@
   <button id="personafy-refresh-preview" class="secondary" type="button">Re-fix existing thumbnails</button>
   <!-- Keep uncertain links separate from posts confirmed removed. -->
   <p class="small">Repair checks up to 20 selected posts, or the next 20 shown here. Click again to continue.</p>
-  <button id="verify-posts" class="secondary" type="button">Check flagged Instagram links</button>
-  <details><summary id="trash-heading">Instagram checks and Trash</summary><div id="post-checks"></div></details>
   <p id="personafy-meta-status" class="small" role="status"></p>
   <div id="personafy-pick-list" class="personafy-pick-list"></div>
   <button id="personafy-send-selected">Send selected to Personafy</button>

@@ -141,6 +141,8 @@ export class LibraryStore {
       SELECT id FROM videos WHERE error='POST_UNAVAILABLE' OR error LIKE '%no longer on Instagram%'
       UNION SELECT code FROM reference_handoffs WHERE json_extract(record_json,'$.reason') LIKE '%no longer on Instagram%'
         OR json_extract(record_json,'$.reason') LIKE '%Instagram redirected%'
+        OR json_extract(record_json,'$.reason') LIKE '%Instagram shows an unavailable page%'
+        OR json_extract(record_json,'$.reason') LIKE '%Instagram shows a private account%'
         OR json_extract(record_json,'$.reason') LIKE '%explicitly reported this post removed%'
       UNION SELECT id FROM post_checks
     )
@@ -152,6 +154,22 @@ export class LibraryStore {
   }
   setPostCheck(id,state) {
     this.db.prepare('INSERT OR REPLACE INTO post_checks VALUES(?,?,?)').run(id,state,Date.now());
+  }
+  // Only an explicit owner choice can hide an unconfirmed handoff. Keep files for Restore.
+  trashHandoffs(ids) {
+    if(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(id)))
+      throw Error('Select unsent handoff posts first.');
+    const chosen=[...new Set(ids)];
+    this.transaction(()=>{
+      const eligible=this.db.prepare(`SELECT 1 FROM reference_handoffs h LEFT JOIN videos v ON v.id=h.code
+        WHERE h.code=? AND json_extract(h.record_json,'$.status') IN ('Failed','Incomplete')
+        AND coalesce(v.status,'')!='running' AND h.code NOT IN (SELECT id FROM post_checks WHERE state='trash')`);
+      if(chosen.some(id=>!eligible.get(id)))throw Error('The handoff list changed. Refresh and choose unsent posts again.');
+      for(const id of chosen)this.setPostCheck(id,'trash');
+      // Restoring a post must not silently restart an old send.
+      this.setSetting('personafy-waiting',this.setting('personafy-waiting',[]).filter(id=>!chosen.includes(id)));
+    });
+    return chosen.length;
   }
   restorePost(id) {
     this.db.prepare("UPDATE post_checks SET state='restored' WHERE id=? AND state='trash'").run(id);

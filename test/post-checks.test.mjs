@@ -55,3 +55,29 @@ test('only a signed-in removal message on the requested path counts as evidence'
       error=>error.code==='POST_UNAVAILABLE'&&Boolean(error.removalNotice)===(path==='/p/Check01/'));
   }
 });
+
+// Manual Trash is allowed for unsent rows only. A stale selection cannot partly hide a group.
+test('manual handoff Trash is atomic, stops queued sends and restores the original record',t=>{
+  const store=setup(t);
+  for(const [code,status] of [['Check01','Failed'],['Second','Incomplete'],['Sent','Done']]){
+    store.db.prepare('INSERT INTO reference_handoffs VALUES(?,?)').run(code,JSON.stringify({code,status,reason:'Instagram redirected this link.'}));
+  }
+  store.setSetting('personafy-waiting',['Check01','Second','Other']);
+  assert.throws(()=>store.trashHandoffs(['Check01','Sent']),/list changed/);
+  assert.equal(store.get('Check01').title,'My saved post');
+  assert.equal(store.trashHandoffs(['Check01','Second','Check01']),2);
+  assert.equal(store.get('Check01'),undefined);
+  assert.equal(store.postChecks().filter(r=>r.state==='trash').length,2);
+  assert.deepEqual(store.setting('personafy-waiting'),['Other']);
+  store.restorePost('Check01');
+  assert.equal(store.get('Check01').title,'My saved post');
+  assert.deepEqual(store.setting('personafy-waiting'),['Other']);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM reference_handoffs').get().n,3);
+});
+test('a running post cannot be manually trashed',t=>{
+  const store=setup(t);
+  store.claim();
+  store.db.prepare('INSERT INTO reference_handoffs VALUES(?,?)').run('Check01',JSON.stringify({code:'Check01',status:'Failed'}));
+  assert.throws(()=>store.trashHandoffs(['Check01']),/list changed/);
+  assert.equal(store.get('Check01').status,'running');
+});

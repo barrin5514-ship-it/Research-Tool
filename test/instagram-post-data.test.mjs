@@ -65,3 +65,16 @@ test('the post page reader hands back Instagram\'s own item list', async () => {
   assert.equal(meta.mediaCount, 2);
   assert.equal(meta.hasVideo, false);
 });
+
+// A reel cover is useful for display but must never be mistaken for a downloadable video.
+test('a video keeps its own still cover separate from its actual file',()=>{
+  const item=postItemList([pageBlock(single('Cover01',video('real')))],'Cover01').items[0];
+  assert.equal(item.coverUrl,cdn('real-cover.jpg'));
+  assert.equal(item.url,cdn('real-best.mp4'));
+});
+test('unavailable and private pages are distinguished from generic missing pictures',async()=>{
+  const {missingPreviewReason}=await import('../src/saved-page.mjs');
+  assert.match(missingPreviewReason({text:"Sorry, this page isn't available."},true),/unconfirmed/);
+  assert.match(missingPreviewReason({text:'This account is private'}),/private account/);
+  assert.match(missingPreviewReason({text:''}),/No thumbnail/);
+});

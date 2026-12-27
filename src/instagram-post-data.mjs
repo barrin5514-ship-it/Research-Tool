@@ -31,10 +31,10 @@ function pictureAddress(node) {
 }
 
 // One item of a post. Instagram uses media_type 1 for a picture and 2 for a video.
-// A video's address comes only from its video files, never from its cover picture.
+// Use the separate cover for thumbnails only. A handoff must still download the actual video.
 function readItem(node, position) {
   if (node?.media_type === 1) return { position, kind: 'image', url: pictureAddress(node), hasAudio: false };
-  if (node?.media_type === 2) return { position, kind: 'video', url: biggest(usable(node.video_versions)), hasAudio: node.has_audio === true };
+  if (node?.media_type === 2) return { position, kind: 'video', coverUrl: pictureAddress(node), url: biggest(usable(node.video_versions)), hasAudio: node.has_audio === true };
   return null;
 }
 

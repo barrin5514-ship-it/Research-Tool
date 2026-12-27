@@ -136,6 +136,13 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         const addedIds=items.filter(item=>!store.get(item.shortcode)).map(item=>item.shortcode);return send(200,{...store.import(items),ids:items.map(item=>item.shortcode),addedIds});
       }
       if(path==='/api/reference-handoff/settings')return send(200,referenceHandoff.configure(body.enabled,body.backfill));
+      // Manual Trash is reversible and separate from automatic removal checks.
+      if(path==='/api/reference-handoff/trash'){
+        if(body.confirmed!==true)throw Error('Confirm moving the selected posts to Trash.');
+        if(researchBusy()||referenceHandoff.running||sync.running)throw Error('Wait for current work to finish before moving posts to Trash.');
+        const count=store.trashHandoffs(body.ids);
+        return send(200,{message:'Moved '+count+' to Trash. Restore them in Instagram checks and Trash.'});
+      }
       // Restoring simply makes the original row visible again.
       if(path==='/api/posts/restore'){
         store.restorePost(body.id);

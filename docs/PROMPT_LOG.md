@@ -1799,3 +1799,13 @@ The All Saved checks recovered 830 images. A separate dashboard batch saved one 
 With complete simulated video notes, a synthetic 12-second clip took a median 145 ms locally after the change versus 2,094 ms before (five runs each). Six redundant OCR frames were avoided. The real local Qwen backup described a synthetic picture in 10.346 seconds cold and 2.164 seconds warm. The model is released on error or at batch end. These measurements exclude live downloads and paid analysis. The 20-second Instagram request spacing remains.
 
 All 527 tests and four local media smoke checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_COVERS_AND_SPEED.txt.
+
+## 27 December 2026 — Handoff Trash and real ten-post benchmark
+
+Bolo requested a visible Trash choice alongside Retry and more checks on the remaining 277 previews. Unsent handoffs now have a per-row button and checkboxes for bulk Trash, with confirmation, a reversible local change and protection against active or already sent items. Restore does not send a post. The handoff controls stay visible during a send. The picker refreshes even when only a thumbnail or verification result changes.
+
+Two redirected links and three other missing posts showed an unavailable page, while a working control returned the correct media in the same signed-in session. A redirect is not proof of deletion. Rechecked the four failed benchmark posts and three sampled missing posts (six unique links). None confirmed removal. The 277 missing previews have no matching local backup media. The reader now uses the reel's own cover separately from the video and waits longer for missing item lists.
+
+Bolo approved one 10-post test after seeing the $0.105348 estimate and $0.22 retry allowance with free-tier Gemini. A separate copy of the library was used to avoid cross-project sends. Six posts reached DeepSeek via alternate Gemini models and four failed at Instagram. The run took 523 seconds and estimated DeepSeek spend was $0.006616032. A separate local replay with a simulated Gemini limit passed real photo evidence to Qwen and returned usable notes. See TEN_POST_BENCHMARK_20261227.md for per-post results and limitations.
+
+All 532 tests and four media checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_HANDOFF_AND_BATCH.txt. DeepSeek remains the saved research provider.

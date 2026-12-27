@@ -2,6 +2,14 @@ import {referenceRecorderScript} from './reference-recorder.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {collectSaved,syncWarning,accessSignal} from './saved-sync.mjs';
 import {postItemList,POST_ANSWER,onInstagramMediaServer} from './instagram-post-data.mjs';
+// Report only what the page showed, without storing account names, URLs or page text.
+export function missingPreviewReason(snapshot,redirect=false){
+ const text=String(snapshot?.text||'');
+ if(/(?:this )?account is private|follow .* to see (?:their|his|her) (?:photos|posts)/i.test(text))return 'Instagram shows a private account.';
+ if(/page (?:isn.t|is not) available|link you followed may be broken|content (?:isn.t|is not) available|post (?:isn.t|is not) available|page not found/i.test(text))return 'Instagram shows an unavailable page. Removal is unconfirmed.';
+ if(redirect)return 'Instagram redirected this link. The post may be private or removed.';
+ return 'No thumbnail area was visible on the post page.';
+}
 // At most this many collections are opened in one sync, to keep Instagram page loads low.
 export const COLLECTION_LIMIT=20;
 // Lists the named collection tiles on the Saved page ("All posts" and "Audio" are not collections).
@@ -16,7 +24,7 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
  await page('Page.navigate',{url:postUrl||'https://www.instagram.com/'});await wait(4500);let warning=await evalPage(`({path:location.pathname,text:document.body?.innerText||'',signedIn:!!document.querySelector('a[href="/direct/inbox/"]'),article:!!document.querySelector('main article'),password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim()})`);if(syncWarning({...warning,blocked}))throw Object.assign(Error('Instagram access check.'),{safetyStop:true,signal:accessSignal({...warning,blocked})});
  // Redirects can land on a profile. Never save that profile as the requested post.
  const askedFor=postUrl&&new URL(postUrl).pathname.split('/').filter(Boolean).pop();
- if(askedFor&&typeof warning?.path==='string'&&!warning.path.split('/').includes(askedFor))throw Object.assign(Error('Instagram redirected this link. The post may be private or removed.'),{code:'POST_UNAVAILABLE'});
+ if(askedFor&&typeof warning?.path==='string'&&!warning.path.split('/').includes(askedFor))throw Object.assign(Error(missingPreviewReason(warning,true)),{code:'POST_UNAVAILABLE',redirected:true});
  // Require an explicit signed-in notice on the requested post, never a redirect.
  if(askedFor && warning.path===new URL(postUrl).pathname && warning.signedIn && !warning.article && /^(?:this post (?:has been|was) (?:deleted|removed)|this post is no longer on instagram)\.?$/im.test(warning.text) && !/private|log in|sign in/i.test(warning.text)){
    throw Object.assign(Error('Instagram explicitly reported this post removed.'),{code:'POST_UNAVAILABLE',removalNotice:true});
@@ -27,18 +35,25 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     // comes from the same page load, so no extra request is made.
     const code=new URL(postUrl).pathname.split('/').filter(Boolean).pop();
     // The page can add the list a few seconds after the rest, so look a few more times before giving up (25 Dec 2026).
-    for(let look=0;look<(captureThumbnail?1:6)&&!metadata.itemList;look++){
+    // Slow posts need time for their own media list. Skip extra waits when a preview is ready.
+    const looks=captureThumbnail===true && (metadata.thumbnailUrl||metadata.hasVideo)?1:6;
+    for(let look=0;look<looks&&!metadata.itemList;look++){
       if(look)await wait(2000);
       metadata.itemList=postItemList(await evalPage(`Array.from(document.querySelectorAll('script[type="application/json"]')).map(s=>s.textContent||'').filter(t=>t.includes('${POST_ANSWER}')&&t.includes(${JSON.stringify(code)})).slice(0,6)`),code);
     }
     metadata.mediaCount=metadata.itemList?.itemCount??null;
     if(metadata.itemList)metadata.hasVideo=metadata.itemList.items.some(item=>item.kind==='video');
+    // Never use a suggested post or its avatar on an unavailable page.
+    if(!metadata.itemList&&!warning.article){
+      const reason=missingPreviewReason(warning);
+      if(reason.startsWith('Instagram'))throw Object.assign(Error(reason),{code:'POST_UNAVAILABLE'});
+    }
 if(captureThumbnail){
     // 'optional': a missing preview picture must not lose the rest of what was read from the page.
     const notNeeded=value=>error=>{if(captureThumbnail==='optional')return value;throw error;};
     // Read the actual cover at its own aspect ratio, with no surrounding browser background.
     const first=metadata.itemList?.items?.[0];
-    const cover=first?.kind==='image'&&first.url||metadata.thumbnailUrl;
+    const cover=(first?.kind==='image'?first.url:first?.coverUrl)||metadata.thumbnailUrl;
     if(onInstagramMediaServer(cover)){
       try{
         const response=await page('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
@@ -68,7 +83,14 @@ if(captureThumbnail){
       return r?{x:Math.max(0,r.left+scrollX),y:Math.max(0,r.top+scrollY),width:r.width,height:r.height}:null;
     })()`).catch(notNeeded(null));
     if(blocked)throw Object.assign(Error('Instagram access check.'),{safetyStop:true});
-    if(!rect){if(captureThumbnail==='optional')return metadata;throw Error('No thumbnail area was visible on the post page.');}
+    if(!rect){
+      if(captureThumbnail==='optional')return metadata;
+      // An unavailable screen can appear several seconds after navigation.
+      const latest=await evalPage(`({text:document.body?.innerText||'',path:location.pathname})`);
+      if(syncWarning({...latest,blocked}))throw Object.assign(Error('Instagram access check.'),{safetyStop:true});
+      const reason=missingPreviewReason(latest);
+      throw Object.assign(Error(reason),{code:reason.startsWith('Instagram')?'POST_UNAVAILABLE':'NO_PREVIEW'});
+    }
     const shot=await page('Page.captureScreenshot',{format:'jpeg',captureBeyondViewport:true,quality:90,clip:{...rect,scale:1}}).catch(notNeeded({}));
     if(!shot.data){if(captureThumbnail==='optional')return metadata;throw Error('The thumbnail could not be captured.');}
     return {...metadata,thumbnailBase64:shot.data,thumbnailSource:'article'};

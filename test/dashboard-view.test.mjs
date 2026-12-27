@@ -212,3 +212,37 @@ test('dashboard mount is a no-op without its host elements', () => {
   const render = mountDashboard({ document: fakeDocument });
   assert.doesNotThrow(() => render({ videos: [], projects: [] }));
 });
+
+// A temporary handoff folder keeps this round trip independent of Personafy and real posts.
+test('handoff Trash requires confirmation, hides the row, and Restore brings it back',async t=>{
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const root=await mkdtemp(join(tmpdir(),'handoff-trash-'));
+  const store=new LibraryStore(':memory:');
+  store.import([{shortcode:'Sample01',url:'https://www.instagram.com/p/Sample01/',title:'Sample',collections:[]}]);
+  store.db.prepare('INSERT INTO reference_handoffs VALUES(?,?)').run('Sample01',JSON.stringify({code:'Sample01',url:'https://www.instagram.com/p/Sample01/',status:'Failed',reason:'Instagram redirected this link.'}));
+  const queue=new ResearchQueue(store,async()=>assert.fail('Trash cannot start analysis'));
+  const server=createApp({store,queue,handoffOptions:{root}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await server.maintenanceClose();await new Promise(resolve=>server.close(resolve));store.close();await rm(root,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const state=async()=>await (await fetch(origin+'/api/state')).json();
+  const before=await state();
+  const post=(path,body)=>fetch(origin+path,{method:'POST',headers:{origin,'x-research-token':before.csrf,'content-type':'application/json'},body:JSON.stringify(body)});
+  const html=await (await fetch(origin)).text();
+  assert.match(html,/id="handoff-trash-selected"/);
+  assert.match(html,/id="handoff-select-all"/);
+  const path='/api/reference-handoff/trash',ids=['Sample01'];
+  assert.equal((await post(path,{ids})).ok,false);
+  assert.equal((await state()).referenceHandoff.items.length,1);
+  assert.equal((await post(path,{ids,confirmed:true})).ok,true);
+  const hidden=await state();
+  assert.equal(hidden.referenceHandoff.items.length,0);
+  assert.equal(hidden.videos.length,0);
+  assert.equal(hidden.postChecks[0].state,'trash');
+  assert.equal((await post('/api/posts/restore',{id:ids[0]})).ok,true);
+  const restored=await state();
+  assert.equal(restored.referenceHandoff.items[0].status,'Failed');
+  assert.equal(restored.videos[0].title,'Sample');
+});
