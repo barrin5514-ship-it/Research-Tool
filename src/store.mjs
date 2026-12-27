@@ -1,5 +1,5 @@
 import {repairText} from './repair-text.mjs';
-import {collectionExcluded,collectionKey,DEMO_DESCRIPTIONS} from '../public/result-view.mjs';
+import {isTestFixture,collectionExcluded,collectionKey,DEMO_DESCRIPTIONS} from '../public/result-view.mjs';
 import {randomUUID} from 'node:crypto';
 import {PROJECT_CONTEXT} from './research.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -138,7 +138,7 @@ export class LibraryStore {
   // Trash hides the post without changing its files, results or previous queue state.
   postChecks() {
     return this.db.prepare(`WITH flagged AS (
-      SELECT id FROM videos WHERE error='POST_UNAVAILABLE' OR error LIKE '%no longer on Instagram%'
+      SELECT id FROM videos WHERE title LIKE 'Page not found%Instagram' OR error='POST_UNAVAILABLE' OR error LIKE '%no longer on Instagram%'
       UNION SELECT code FROM reference_handoffs WHERE json_extract(record_json,'$.reason') LIKE '%no longer on Instagram%'
         OR json_extract(record_json,'$.reason') LIKE '%Instagram redirected%'
         OR json_extract(record_json,'$.reason') LIKE '%Instagram shows an unavailable page%'
@@ -154,6 +154,26 @@ export class LibraryStore {
   }
   setPostCheck(id,state) {
     this.db.prepare('INSERT OR REPLACE INTO post_checks VALUES(?,?,?)').run(id,state,Date.now());
+  }
+  // Save links independently of analysis. Never remove an exclusion or invent a summary.
+  organize(ids,destination){
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]+$/.test(id)))throw Error('Choose 1 to 100 posts.');
+    const chosen=[...new Set(ids)];
+    const options=['trash','clear','food','coachlab',...this.activeProjects().map(p=>'project:'+p.id)];
+    if(!options.includes(destination))throw Error('Choose an active destination.');
+    this.transaction(()=>{
+      const files=new Map(Object.entries(this.setting('library-files',{})));
+      for(const id of chosen){
+        const video=this.get(id);
+        if(!video||video.status==='running'||isTestFixture(video))throw Error('Selection changed. Refresh and try again.');
+        if(destination==='trash')this.setPostCheck(id,'trash');
+        else if(destination==='clear')files.delete(id);
+        else files.set(id,destination);
+      }
+      this.setSetting('library-files',Object.fromEntries(files));
+      this.setSetting('personafy-waiting',this.setting('personafy-waiting',[]).filter(id=>!chosen.includes(id)));
+    });
+    return chosen.length;
   }
   // Only an explicit owner choice can hide an unconfirmed handoff. Keep files for Restore.
   trashHandoffs(ids) {

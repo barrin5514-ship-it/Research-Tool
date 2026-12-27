@@ -1,3 +1,4 @@
+import {subject} from './library-routing.mjs';
 // Where a post belongs outside this tool: CoachLab for fighting and workouts, Personafy for looks and AI-influencer ideas.
 import {recommendationProject,isTestFixture} from './result-view.mjs';
 export const FIGHT_PROJECT='Martial Arts and Fitness';
@@ -20,6 +21,8 @@ export const looksLikeFight=video=>analyzed(video)&&FIGHT_WORDS.test([video.resu
 export function suggestionReason(video,kind,projects=[]){
   if(video.sentTo||!video.result)return '';
   if(kind==='coachlab')return isFightPost(video,projects)?video.result.destinations?.coachlab?.reason||'Fighting or workout post.':looksLikeFight(video)?'Mentions fighting or a workout.':'';
+  // A recipe or exercise may also look good on camera, but belongs in its own list.
+  if(['food','coachlab'].includes(subject(video)))return '';
   const look=video.result.destinations?.personafyReference;
   return look?.suggested&&!isTestFixture(video)?look.reason||'A look to copy.':'';
 }

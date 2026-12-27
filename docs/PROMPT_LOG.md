@@ -1831,3 +1831,11 @@ The dashboard sends up to 8 MiB of combined media directly in the existing Gemin
 Ten signed-in preview checks moved ten links to Review. Local reference matching found no new covers. Two of 26 unflagged downloader checks returned usable video files. Both generated thumbnails decoded successfully, leaving 275 missing. The original files remain prepared locally. No automatic removals or handoffs were made. The restarted dashboard showed Gemini enabled with DeepSeek still selected.
 
 All 539 tests and four media checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_GEMINI_INLINE_AND_COVERS.txt.
+
+## 27 December 2026 — Library redesign and excluded posts
+
+Bolo approved the BMAD redesign from the recording and requested destination controls for all 784 unsent excluded posts. Browse now has search, filters, visual cards and a selection toolbar. The 70 additional sent references are opt-in under Excluded including sent. Local filing preserves exclusions and makes links accessible under project cards, Food or Training. Confirmed manual sends can include a labeled original link for CoachLab. No external sends were run as tests.
+
+The handoff view distinguishes paused items, allows selected manual sends and links to shared actions. Last-run rows have previews. Food and training cues take priority over visual suggestions. Idle checks and explicit checks require two identical signed-in notices on the exact requested post to trash private or removed links. Two unchecked live links remained inconclusive. Forty further excluded cover attempts were rejected by the downloader. No additional matches were found locally, leaving 275 missing.
+
+Tested with 784 unsent and 70 sent mock posts in isolated wide and narrow Chrome layouts. Verified local filing, selection, paused handoffs and pagination. All 544 tests and four media checks passed. See FULL_TEST_OUTPUT_20261227_LIBRARY_REDESIGN.txt. Dashboard restarted and DeepSeek confirmed.

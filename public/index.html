@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Research Agent — AI Command Center</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"><script src="/display-errors.js" defer></script><script src="/app.js" type="module"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Research Agent — AI Command Center</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/library.css"><script src="/display-errors.js" defer></script><script src="/app.js" type="module"></script></head>
 <body>
 <svg class="icon-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
 <symbol id="i-brain" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="7" r="1.6"/><circle cx="19" cy="6" r="1.6"/><circle cx="19" cy="18" r="1.6"/><circle cx="5" cy="17" r="1.6"/><path d="M8.6 10.4 6.2 8.2M15.4 10.4l2.4-2.6M8.6 13.6l-2.4 2.2M15.4 13.6l2.4 2.6M9 12H4m11 0h5"/></symbol>
@@ -131,10 +131,29 @@
 </section>
 
 <section id="my-library" class="workspace-section" aria-labelledby="library-heading" hidden>
-<div class="section-head"><div><p class="eyebrow">01 / COLLECT</p><h2 id="library-heading">My Library</h2><p>Posts left to do. Finished summaries appear in Research results.</p></div><a class="text-link" href="#home">Import on Home <svg class="icon"><use href="#i-arrow-right"></use></svg></a></div>
-<div class="stats" id="stats" aria-label="Processing totals"></div><p class="small" id="media-freed" role="status"></p><details class="panel" open><summary>Library charts</summary><div class="library-charts"><section id="chart-collections"></section><section id="chart-progress"></section><section id="chart-spending"></section><section><h3>Wishlist price history</h3><p>Space for price trends. Individual price histories remain in Wishlist.</p></section></div></details>
+<div class="section-head"><div><p class="eyebrow">01 / COLLECT</p><h2 id="library-heading">My Library</h2><p>Browse, file or send posts without changing analysis settings.</p></div><a class="text-link" href="#home">Import on Home <svg class="icon"><use href="#i-arrow-right"></use></svg></a></div>
+<!-- Keep the main collection visual. Open the other work areas only when needed. -->
+<nav id="shelf-nav" aria-label="Library sections"><button data-area="library-browse">Browse</button><button data-area="excluded">Excluded · unsent</button><button data-area="library-analysis">Analysis</button><button data-area="library-handoff">Handoffs</button><button data-area="trash-heading">Review &amp; Trash</button><button data-area="library-settings">Library settings</button></nav>
+<section id="library-browse">
+<div class="shelf-filters">
+<input id="library-search" type="search" placeholder="Search titles or post IDs" aria-label="Search library">
+<select id="library-filter" aria-label="Post filter"><option value="all">All posts</option><option value="excluded">Excluded · unsent</option><option value="all-excluded">Excluded · including sent</option><option value="food">Food</option><option value="coachlab">CoachLab</option><option value="personafy">Personafy</option><option value="filed">Filed locally</option><option value="failed">Failed</option><option value="review">Needs review</option><option value="missing">Missing cover</option><option value="sent">Sent</option></select>
+<select id="library-collection" aria-label="Collection"></select>
+<button id="library-prev" class="secondary">Previous</button><span id="library-page"></span><button id="library-next" class="secondary">Next</button>
+</div>
+<div id="organize-tools"><label><input id="pick-page" type="checkbox"> Page</label><strong id="organize-count">0 selected</strong>
+<select id="organize-target" aria-label="Local destination"></select><button id="organize-apply">File locally</button>
+<button data-library-action="personafy">Send to Personafy</button><button data-library-action="send-coach">Send to CoachLab</button>
+<button data-library-action="verify">Verify</button><button data-library-action="repair">Repair covers</button><button data-library-action="retry">Retry failed</button><button data-library-action="trash">Trash</button></div>
+<p id="organize-note" role="status" class="small">Select posts to organize them. Filing stays in Research Agent.</p>
+<div id="library-grid"></div></section>
+<details class="panel" id="library-settings"><summary>Library settings &amp; totals</summary>
+<div class="stats" id="stats" aria-label="Processing totals"></div><p class="small" id="media-freed" role="status"></p><details class="panel"><summary>Library charts</summary><div class="library-charts"><section id="chart-collections"></section><section id="chart-progress"></section><section id="chart-spending"></section><section><h3>Wishlist price history</h3><p>Space for price trends. Individual price histories remain in Wishlist.</p></section></div></details>
+</details>
 <section id="library-post-detail" class="panel post-detail" aria-labelledby="post-detail-heading" tabindex="-1" hidden><button id="close-post-detail" class="secondary">Close details</button><h3 id="post-detail-heading"></h3><dl id="post-detail-facts"></dl><a id="post-detail-original" target="_blank" rel="noopener noreferrer">Open original Instagram post</a><div id="post-run-controls" hidden><button id="run-post-now">Run now</button><p id="post-run-note" class="small"></p><div id="single-run-confirm" class="single-run-confirm" hidden><p id="single-run-estimate"></p><p id="single-run-cost-note" class="small"></p><button id="confirm-post-run">Confirm and run this post</button><button id="cancel-post-run" class="secondary">Cancel</button></div></div><p id="post-run-status" role="status" aria-live="polite"></p></section>
-<section class="panel" aria-labelledby="sync-heading"><h3 id="sync-heading">Auto-sync saved posts</h3><label><input type="checkbox" id="sync-enabled"> Auto-sync saved posts</label><label for="sync-frequency">Check Instagram Saved</label><select id="sync-frequency"><option value="1">Once a day</option><option value="2">Twice a day</option></select><button id="sync-now" class="secondary">Sync now</button><button id="sync-save" class="secondary">Save auto-sync settings</button><p class="small">Off until you turn it on. Uses only the Research Agent sign-in profile while this tool is running. Reads up to 30 posts, stops at the first known post, and never starts analysis.</p><p id="sync-status" role="status"></p><p id="sync-now-result" role="status"></p><details><summary>Check history</summary><div id="sync-history"></div></details></section>
+<details class="panel" id="library-sync"><summary>Instagram sync</summary><section class="panel" aria-labelledby="sync-heading"><h3 id="sync-heading">Auto-sync saved posts</h3><label><input type="checkbox" id="sync-enabled"> Auto-sync saved posts</label><label for="sync-frequency">Check Instagram Saved</label><select id="sync-frequency"><option value="1">Once a day</option><option value="2">Twice a day</option></select><button id="sync-now" class="secondary">Sync now</button><button id="sync-save" class="secondary">Save auto-sync settings</button><p class="small">Off until you turn it on. Uses only the Research Agent sign-in profile while this tool is running. Reads up to 30 posts, stops at the first known post, and never starts analysis.</p><p id="sync-status" role="status"></p><p id="sync-now-result" role="status"></p><details><summary>Check history</summary><div id="sync-history"></div></details></section>
+</details>
+<details id="library-handoff" class="panel"><summary>Handoffs &amp; Instagram checks</summary>
 <section class="panel personafy-merged" aria-labelledby="personafy-heading">
 <h3 id="personafy-heading">Personafy</h3>
 <p class="small">Suggested references, failed hand-offs, other posts, and sent items are all in one place. Media is copied to the existing Personafy hand-off folder. Nothing is sent unless you press Send or switch on the automatic hand-off below.</p>
@@ -145,7 +164,7 @@
 <button id="send-personafy-references" class="secondary" type="button">Send selected to Personafy references</button>
 <p id="personafy-reference-status" class="small" role="status"></p>
 </section>
-<hr>
+<details><summary>Automatic sending &amp; older posts</summary>
 <label><input id="reference-handoff-enabled" type="checkbox"> Send new reference posts to Personafy</label><label><input id="reference-handoff-backfill" type="checkbox"> Also send older reference posts (already in your library) by themselves, in the places each check has left</label><button id="reference-handoff-save" class="secondary">Save hand-off setting</button>
 <p class="small">Off until you turn it on. Also enable Auto-sync saved posts above. Copies media to the hand-off folder; it does not import into or change Personafy. Reference posts remain excluded from research. No AI calls.</p>
 <p id="reference-handoff-off" class="notice handoff-off" role="status" hidden></p>
@@ -156,6 +175,7 @@
 <button id="older-references-send" class="secondary" type="button">Send older references to Personafy</button>
 <div id="older-references-confirm" hidden><p id="older-references-question"></p><button id="older-references-yes" type="button">Yes, send them</button> <button id="older-references-no" class="secondary" type="button">Cancel</button></div>
 </section>
+</details>
 <p id="reference-handoff-status" role="status"></p><p id="reference-handoff-folder" class="small"></p>
 <h4>Hand-off status</h4>
 <p class="small">Sent means the real files are in the hand-off folder. It does not mean Personafy has imported them.</p>
@@ -164,6 +184,8 @@
   <select id="reference-handoff-filter"><option value="hide-sent" selected>Hide sent (needs attention)</option><option value="all">All posts</option><option value="sent">Sent only</option><option value="failed">Failed only</option><option value="incomplete">Incomplete only</option></select>
   <!-- Only the visible unsent rows can be selected for manual Trash. -->
   <label><input type="checkbox" id="handoff-select-all"> Select unsent shown</label>
+  <button type="button" id="handoff-organize-selected" class="secondary" disabled>Organize selected</button>
+  <button type="button" id="handoff-send-selected" disabled>Send selected to Personafy</button>
   <button type="button" class="secondary" id="handoff-trash-selected" disabled>Trash selected</button>
   <button id="reference-handoff-retry-all" class="secondary" type="button">Retry all not sent</button>
   <button id="reference-handoff-stop" class="secondary" type="button">Stop sending</button>
@@ -173,9 +195,9 @@
 <p id="reference-handoff-hint" class="small" role="status"></p>
 <p id="reference-handoff-count" class="small"></p>
 <div id="reference-handoff-list"></div>
-<div class="personafy-picker" aria-labelledby="personafy-picker-heading">
-  <h4 id="personafy-picker-heading">Send other posts to Personafy</h4>
-  <p class="small">Pick any saved posts for Personafy's media library. Media is copied into the same hand-off folder and format. This does not analyze the post or change Personafy's code.</p>
+<details><summary>Other posts &amp; thumbnail repair</summary><div class="personafy-picker" aria-labelledby="personafy-picker-heading">
+  <h4 id="personafy-picker-heading">Other saved posts</h4>
+  <p class="small">Select posts to file, send, repair or move to Trash.</p>
   <label class="personafy-selectall"><input id="personafy-select-all" type="checkbox"> Select all</label>
   <button id="personafy-load-meta" class="secondary" type="button">Load missing captions &amp; thumbnails</button>
   <button id="personafy-refresh-preview" class="secondary" type="button">Re-fix existing thumbnails</button>
@@ -185,8 +207,9 @@
   <div id="personafy-pick-list" class="personafy-pick-list"></div>
   <button id="personafy-send-selected">Send selected to Personafy</button>
   <p id="personafy-send-status" class="small" role="status"></p>
-</div>
-</section>
+</div></details>
+</section></details>
+<details class="panel" id="library-analysis"><summary>Prepare &amp; analyze</summary>
 <div class="panel batch-controls"><label for="batch-size">Videos per batch</label><select id="batch-size"><option>3</option><option>5</option><option selected>10</option><option>25</option></select><label for="batch-collection">Collections for next batch</label><p class="small" id="batch-collection-help">Choose one or more collections for the next batch to process. Hold Ctrl (or Command) to choose several.</p><select id="batch-collection" multiple size="4" aria-describedby="batch-collection-help"><option>All</option></select><p class="small" id="batch-help">Start shows an upper cost estimate and asks for confirmation. Apply plans are not included; you make those with a click.</p><!-- Local is always selected on page load. A paid split needs a fresh preview each time. -->
 <fieldset id="analysis-options" hidden>
 <legend>Analysis options</legend>
@@ -200,7 +223,7 @@
 <!-- Fetch the selected media without starting paid analysis. -->
 <button id="prepare-media" class="secondary" disabled>Prepare media</button>
 <button id="start" disabled>Start batch</button><span id="batch-feedback" role="status" aria-live="polite"></span><button id="pause" class="secondary">Stop after active posts</button><section class="next-batch" aria-labelledby="preview-heading"><h3 id="preview-heading">Next batch preview</h3><p id="batch-preview-count" class="small"></p><ol id="batch-preview"></ol></section><div class="money-cards"><section class="money-card" aria-labelledby="balance-heading"><h3 id="balance-heading">DeepSeek balance</h3><p id="deepseek-balance" class="money-value">Not checked</p><div class="money-meta"><span id="balance-updated">Not checked yet</span><button id="refresh-balance" class="secondary">Refresh</button></div><details><summary>Give me more</summary><p id="balance-extra" class="small"></p></details></section><section class="money-card" aria-labelledby="spent-heading"><h3 id="spent-heading">Spent so far</h3><p id="spending-tracker" class="money-value">Not available</p><p id="spending-tiny" class="small" hidden>less than $0.01</p><p id="spending-count" class="small"></p><details><summary>Give me more</summary><p id="spending-extra" class="small"></p></details></section></div></div><div class="toolbar"><p id="queue-state" class="small">Loading…</p><p id="batch-progress" role="status"></p></div>
-<details class="panel exclusion-settings"><summary>Excluded collections</summary><p id="exclusion-totals" class="small"></p><p class="small">Checked collections stay in your library and are skipped, even when posts are saved elsewhere. “Not reference” allows that one post.</p><div id="excluded-options"></div></details><details class="panel skipped-panel"><summary id="skipped-summary">Skipped</summary><p class="small">Excluded collections and text-identified visual references stay here. “Not reference — analyze it” runs one video, or queues it if other work is active.</p><div id="skipped-items"></div></details><details class="panel batch-list" open><summary>Posts from the last run — outcomes</summary><p class="small">These are outcomes from the last run. The next batch preview above is a separate list.</p><ol id="batch-posts"></ol></details><div class="library-layout"><aside class="sidebar"><h3>Browse your library</h3><p class="small">Choose a collection to see its posts that are still left to do.</p><nav id="collections" aria-label="Collection filters"></nav><p class="small">Counts show posts still to do, including earlier imports.</p></aside><div id="library-items"></div></div>
+</details><details class="panel exclusion-settings"><summary>Excluded collections</summary><p id="exclusion-totals" class="small"></p><p class="small">Checked collections stay in your library and are skipped, even when posts are saved elsewhere. “Not reference” allows that one post.</p><div id="excluded-options"></div></details><details class="panel skipped-panel"><summary id="skipped-summary">Skipped</summary><p class="small">Excluded collections and text-identified visual references stay here. “Not reference — analyze it” runs one video, or queues it if other work is active.</p><div id="skipped-items"></div></details><details class="panel batch-list" open><summary>Posts from the last run — outcomes</summary><p class="small">These are outcomes from the last run. The next batch preview above is a separate list.</p><ol id="batch-posts"></ol></details><details class="panel"><summary>Waiting by collection</summary><div class="library-layout"><aside class="sidebar"><h3>Browse your library</h3><p class="small">Choose a collection to see its posts that are still left to do.</p><nav id="collections" aria-label="Collection filters"></nav><p class="small">Counts show posts still to do, including earlier imports.</p></aside><div id="library-items"></div></div></details>
 </section>
 
 <section id="research-results" class="workspace-section" aria-labelledby="research-heading" hidden>
@@ -221,7 +244,7 @@
 
 <section id="project-ideas" class="workspace-section" aria-labelledby="ideas-heading" hidden>
 <div class="section-head"><div><p class="eyebrow">03 / APPLY</p><h2 id="ideas-heading">Project Ideas</h2><p>Suggestions for your projects. Nothing here changes those projects.</p></div><a class="text-link" href="#ideas">New ideas <svg class="icon"><use href="#i-arrow-right"></use></svg></a></div>
-<section class="my-projects" aria-label="Project cards"><details><summary>Add project</summary><form id="project-add"><label for="project-name">Project name</label><input id="project-name" required maxlength="80"><label for="project-description">What is this project, and what ideas should match?</label><textarea id="project-description" required maxlength="3000" rows="3"></textarea><button type="submit">Add project</button></form></details><div id="my-project-list"></div><div id="recheck-review" hidden><p id="recheck-summary"></p><button id="recheck-confirm">Confirm re-check</button><button id="recheck-cancel" class="secondary">Cancel</button></div><p id="recheck-status" role="status"></p></section>
+<div id="fitness-links"></div><section class="my-projects" aria-label="Project cards"><details><summary>Add project</summary><form id="project-add"><label for="project-name">Project name</label><input id="project-name" required maxlength="80"><label for="project-description">What is this project, and what ideas should match?</label><textarea id="project-description" required maxlength="3000" rows="3"></textarea><button type="submit">Add project</button></form></details><div id="my-project-list"></div><div id="recheck-review" hidden><p id="recheck-summary"></p><button id="recheck-confirm">Confirm re-check</button><button id="recheck-cancel" class="secondary">Cancel</button></div><p id="recheck-status" role="status"></p></section>
 <div id="combine-review" class="panel" hidden><p id="combine-summary"></p><button id="combine-confirm">Confirm combine</button><button id="combine-cancel" class="secondary">Cancel</button></div><p id="combine-status" role="status"></p>
 </section>
 
@@ -234,6 +257,7 @@
 </section>
 
 <section id="recipes" class="workspace-section" aria-labelledby="recipes-heading" hidden>
+<div id="food-links"></div>
 <div class="section-head"><div><p class="eyebrow">05 / COOK</p><h2 id="recipes-heading">Recipes</h2><p>Saved ingredients and steps from food posts. Missing details stay missing.</p></div><p id="recipe-count" class="small"></p></div>
 <div class="recipes-layout"><div id="recipe-list"></div><aside class="panel grocery-panel" aria-labelledby="grocery-heading"><h3 id="grocery-heading">Grocery list</h3><p>Check recipes to combine their ingredients. Only matching ingredients and units are added together.</p><p class="small">Different units and unclear amounts stay separate. Selections and shopping checkmarks are saved in this browser.</p><p id="grocery-count" class="small"></p><button id="copy-groceries" class="secondary" disabled>Copy list</button><p id="grocery-status" role="status" aria-live="polite"></p><div id="grocery-items"></div></aside></div>
 </section>

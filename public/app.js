@@ -1,3 +1,4 @@
+import {mountLibrary} from './library-board.mjs';
 import {mountVisualLayer} from './visual-layer.mjs';
 import {mountWishlist} from './wishlist-view.mjs';
 import {hasFinishedResult,postDestination,postDetail,runNowState,savedRunState} from './post-view.mjs';
@@ -31,6 +32,18 @@ async function action(path,body={},reload=true){
   try{const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);if(reload)await refresh();return result;}
   catch(e){message(e.message);throw e;}finally{busy=false;}
 }
+// Share the same local filing, verification and send controls across all lists.
+// Keep the opened section close to its navigation instead of below a long grid.
+const board=mountLibrary({getState:()=>state,action,el,message,open:v=>postTitleLink(v).click()});
+for(const button of document.querySelectorAll('#shelf-nav button'))button.onclick=()=>{
+ const id=button.dataset.area;
+ $('library-browse').hidden=!['library-browse','excluded'].includes(id);
+ for(const panel of ['library-settings','library-analysis','library-handoff'])$(panel).open=panel===id||panel==='library-handoff'&&id==='trash-heading';
+ if(id==='library-browse'||id==='excluded'){board.show(id==='excluded'?id:'all');return;}
+ const target=$(id);
+ for(let node=target;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+ target.scrollIntoView({block:'start'});
+};
 const projectSelected=new Set();
 const projectMessages=new Map();
 const personafySelected=new Set();
@@ -144,7 +157,7 @@ const DESTINATION_LABELS={
   coachlab:{key:'coachlab',list:'coachlab-suggestions-list',send:'send-coachlab-suggestions',selected:coachlabSuggestionSelected,action:'not_coachlab',sendLabel:'CoachLab'},
 };
 function destinationFeedbackMap(){const map=new Map();for(const row of state.destinationFeedback||[])map.set(row.videoId+':'+row.destination,row.action);return map;}
-function destinationSuggestionRows(kind){const decisions=destinationFeedbackMap();return state.videos.filter(video=>!['not_reference','not_coachlab'].includes(decisions.get(video.id+':'+kind))&&suggestionReason(video,kind,state.projects||[]));}
+function destinationSuggestionRows(kind){const decisions=destinationFeedbackMap();return state.videos.filter(video=>!Object.hasOwn(state.libraryFiles||{},video.id)&&!['not_reference','not_coachlab'].includes(decisions.get(video.id+':'+kind))&&suggestionReason(video,kind,state.projects||[]));}
 // Called on every tick too: the button used to stay greyed out until something else on the page changed.
 function syncDestinationButton(kind){const meta=DESTINATION_LABELS[kind],button=$(meta.send);if(button){button.disabled=!meta.selected.size;button.textContent='Send selected to '+meta.sendLabel+(meta.selected.size?' ('+meta.selected.size+')':'');}}
 function renderDestinationSuggestions(){if(!$('destination-suggestions'))return;for(const kind of Object.keys(DESTINATION_LABELS)){const meta=DESTINATION_LABELS[kind],rows=destinationSuggestionRows(kind);const list=$(meta.list);if(!list)continue;if(!rows.length){list.replaceChildren(el('p','No suggestions right now.','small'));}else{list.replaceChildren(...rows.map(video=>{const row=el('article',undefined,'destination-row');const box=document.createElement('input');box.type='checkbox';box.dataset.destination=kind;box.dataset.videoId=video.id;box.checked=meta.selected.has(video.id);box.onchange=()=>{box.checked?meta.selected.add(video.id):meta.selected.delete(video.id);syncDestinationButton(kind);};const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';const dismiss=el('button',kind==='coachlab'?'Not for CoachLab':'Not a reference','secondary destination-dismiss');dismiss.onclick=()=>dismissDestination(kind,video.id);const text=el('div',undefined,'destination-row-text');text.append(el('strong',(video.result?.title||video.title||'Saved post').slice(0,140)),el('span',sendProblem(video)||suggestionReason(video,kind,state.projects||[]),'small'),open);row.append(box,thumbnailNode(document,video.thumbnailUrl),text,dismiss);return row;}));}syncDestinationButton(kind);}
@@ -164,6 +177,9 @@ function updateTrashSelection(){
   all.disabled=!boxes.length;
   all.checked=!!count&&count===boxes.length;
   all.indeterminate=count>0&&count<boxes.length;
+  $('handoff-organize-selected').disabled=!count;
+  $('handoff-send-selected').disabled=!count;
+  $('handoff-send-selected').textContent=count>25?'Send first 25 to Personafy':'Send selected to Personafy';
   $('handoff-trash-selected').disabled=!count;
   $('handoff-trash-selected').textContent=count?'Trash selected ('+count+')':'Trash selected';
 }
@@ -175,6 +191,10 @@ async function trashHandoffs(ids){
     $('trash-heading').parentElement.open=true;
   }catch{/* The dashboard already shows the error. */}
 }
+// A selected retry is manual, even if automatic Personafy sync is off.
+const handoffIds=()=>[...document.querySelectorAll('#reference-handoff-list input[data-trash-id]:checked')].map(box=>box.dataset.trashId);
+$('handoff-organize-selected').onclick=()=>board.choose(handoffIds());
+$('handoff-send-selected').onclick=()=>board.run(handoffIds().slice(0,25),'personafy');
 $('handoff-select-all').onchange=event=>{
   for(const box of document.querySelectorAll('#reference-handoff-list input[data-trash-id]'))box.checked=event.target.checked;
   updateTrashSelection();
@@ -224,7 +244,7 @@ function renderPersonafyPicker(doneCodes){
  const videos=pickable(state.videos,{sent:doneCodes,/* Older references have their own button, so they fill at most half of this list. */waiting:(state.referenceHandoff?.waiting||[]).slice(0,30)}).slice(0,60);
  const fingerprint=JSON.stringify(videos.map(video=>[video.id,video.title,video.thumbnailUrl,video.updated_at,video.result?.extraction?.photoOnly]));
  // A screenshot of an Instagram error page is not a preview of the selected post.
- if(fingerprint!==personafyPickFingerprint){personafyPickFingerprint=fingerprint;$('personafy-pick-list').replaceChildren(...videos.map(video=>{const wrap=el('div',undefined,'personafy-pick-wrap');const label=el('label',undefined,'personafy-pick-row');const box=document.createElement('input');box.type='checkbox';box.dataset.videoId=video.id;box.checked=personafySelected.has(video.id);box.onchange=()=>{personafyMessage='';if(box.checked)personafySelected.add(video.id);else personafySelected.delete(video.id);syncPersonafySelectAll();};label.append(box,thumbnailNode(document,errorPageTitle(video.result?.title||video.title)?null:video.thumbnailUrl),el('span',(video.result?.extraction?.photoOnly?'Photo-only · Suggested for Personafy — ':'')+(previewTitle(video)||'Saved post').slice(0,90)));const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';wrap.append(label,open);return wrap;}));if(!videos.length)$('personafy-pick-list').append(el('p','No other posts are available.','small'));}
+ if(fingerprint!==personafyPickFingerprint){personafyPickFingerprint=fingerprint;$('personafy-pick-list').replaceChildren(...videos.map(video=>{const wrap=el('div',undefined,'personafy-pick-wrap');const label=el('label',undefined,'personafy-pick-row');const box=document.createElement('input');box.type='checkbox';box.dataset.videoId=video.id;box.checked=personafySelected.has(video.id);box.onchange=()=>{personafyMessage='';if(box.checked)personafySelected.add(video.id);else personafySelected.delete(video.id);syncPersonafySelectAll();};label.append(box,thumbnailNode(document,errorPageTitle(video.result?.title||video.title)?null:video.thumbnailUrl),el('span',(video.result?.extraction?.photoOnly?'Photo set · ':'')+(previewTitle(video)||'Saved post').slice(0,90)));const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';wrap.append(label,open);return wrap;}));if(!videos.length)$('personafy-pick-list').append(el('p','No other posts are available.','small'));}
  syncPersonafySelectAll();
 }
 function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')];const all=$('personafy-select-all');all.checked=boxes.length>0&&boxes.every(box=>box.checked);all.disabled=!boxes.length;for(const box of boxes)box.checked=personafySelected.has(box.dataset.videoId);$('personafy-send-status').textContent=personafyMessage||((personafySelected.size?personafySelected.size+' selected.':'Pick posts, then send.'));const enrichment=state.enrichment||{};$('verify-posts').disabled=$('personafy-refresh-preview').disabled=$('personafy-load-meta').disabled=Boolean(enrichment.running);$('personafy-meta-status').textContent=enrichment.running?'Loading '+(enrichment.done||0)+' of '+(enrichment.total||'…')+'…':(enrichment.stopped||enrichment.message||'');}
@@ -232,7 +252,7 @@ function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#pe
 function renderReferenceHandoff(value){
  if(!value)return;
  const items=value.items||[],filter=$('reference-handoff-filter').value;
- const fingerprint=JSON.stringify([value.enabled,Boolean(value.backfill),value.running,filter,items]);
+ const fingerprint=JSON.stringify([value.enabled,Boolean(value.backfill),value.running,filter,items,items.map(item=>state.videos.find(v=>v.id===item.code)?.thumbnailUrl)]);
  if(fingerprint!==handoffFingerprint){
   handoffFingerprint=fingerprint;
   if(switchKey(value)!==handoffSwitchKey){handoffSwitchKey=switchKey(value);$('reference-handoff-enabled').checked=value.enabled;$('reference-handoff-backfill').checked=Boolean(value.backfill);}
@@ -241,7 +261,9 @@ function renderReferenceHandoff(value){
    const row=el('article',undefined,'reference-handoff-row');
    const video=state.videos.find(v=>v.id===item.code);
    if(video)row.append(thumbnailNode(document,video.thumbnailUrl));
-   const label=handoffLabel(item,value.running);
+   // A closed session leaves a waiting record on disk, but no send running.
+   const paused=!value.running&&item.status!=='Done'&&['Waiting for its turn.','The hand-off is being prepared.'].includes(item.reason);
+   const label=paused?'Paused':handoffLabel(item,value.running);
    row.append(el('strong',label,'handoff-badge handoff-'+label.toLowerCase().replace(' ','-')));
    const link=el('a',video?.result?.title||video?.title||item.caption||item.code);
    link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
@@ -250,14 +272,15 @@ function renderReferenceHandoff(value){
    row.append(link,open);
    const when=item.status==='Done'?(item.savedAt?'Sent '+new Date(item.savedAt).toLocaleString():'Sent'):(item.lastAttempt?'Last tried '+new Date(item.lastAttempt).toLocaleString():'Not tried yet');
    // An old redirect is not proof of deletion. Explain what each choice does.
-   const reason=/Instagram redirected this link/i.test(item.reason||'')
+   const reason=paused?'Send was interrupted. Select this post to resume.':/Instagram redirected this link/i.test(item.reason||'')
      ? 'Instagram redirected this link. Removal is unconfirmed. Retry later or move it to Trash to hide it.'
      : item.reason||'No reason was recorded.';
    row.append(el('p',item.status==='Done'?'Files are in the hand-off folder.':reason,'small'),el('p',item.code+' \u00b7 '+when,'small'));
    if(item.status!=='Done'){
-    const retry=el('button','Retry','secondary');
-    retry.dataset.referenceRetry=item.code;
-    retry.onclick=()=>action('/api/reference-handoff/retry',{id:item.code}).then(r=>message(r.message)).catch(()=>{});
+    const retry=el('button',paused?'Resume':'Retry','secondary');
+    if(!video)retry.dataset.referenceRetry=item.code;
+    retry.disabled=Boolean(value.running);
+    retry.onclick=()=>video?board.run([item.code],'personafy'):action('/api/reference-handoff/retry',{id:item.code}).then(r=>message(r.message)).catch(()=>{});
     row.append(retry);
     // A redirect alone does not prove removal. Only the owner's confirmation moves it.
     {
@@ -265,7 +288,7 @@ function renderReferenceHandoff(value){
       const box=document.createElement('input');
       box.disabled=Boolean(value.running);
       box.type='checkbox';box.dataset.trashId=item.code;
-      box.setAttribute('aria-label','Select for Trash '+item.code);
+      box.setAttribute('aria-label','Select handoff '+item.code);
       box.onchange=updateTrashSelection;
       row.prepend(box);
       const trash=el('button','Move to Trash','secondary');
@@ -293,7 +316,7 @@ function renderReferenceHandoff(value){
  $('older-references-count').textContent=older.text;$('older-references-question').textContent=older.confirm;
  $('older-references-send').disabled=$('older-references-yes').disabled=older.disabled;if(older.disabled)$('older-references-confirm').hidden=true;
  // Say why Retry is greyed out instead of leaving a dead button.
- $('reference-handoff-hint').textContent=value.running?'Sending now. Retry and Trash are available when sending finishes.':!value.enabled?'Retry is off because the hand-off is off. Tick \u201cSend new reference posts to Personafy\u201d and save.':busyElsewhere?'Retry is off while other work is running.':'';
+ $('reference-handoff-hint').textContent=value.running?'Sending now. Retry and Trash are available when sending finishes.':!value.enabled?'Automatic sends are off. Select posts to send manually.':busyElsewhere?'Retry is off while other work is running.':'';
  for(const retry of document.querySelectorAll('[data-reference-retry]'))retry.disabled=disabled;
  $('reference-handoff-retry-all').disabled=disabled||!items.some(r=>r.status!=='Done');
  $('reference-handoff-stop').disabled=!value.running;
@@ -342,11 +365,12 @@ function render(){
   $('instagram-status').textContent=!browser?.available?(browser?.error||'Browser capture unavailable'):browser.windowOpen?'Sign-in browser is open. Close it before processing.':browser.ownerConfirmed?'Sign-in confirmed by you; access will be checked during capture.':'Instagram is not connected. Public capture will be attempted first.';
   $('instagram-connect').disabled=!browser?.available||state.queue.active>0;
   $('instagram-confirm').disabled=!browser?.available||state.queue.active>0;
+  // Include saved posts regardless of whether the analysis queue excludes them.
   const videos=dashboardVideos(state.videos),excluded=state.excludedCollections||[];
   renderExclusions(videos,excluded);renderSkipped(videos,excluded);renderRecipes(videos,excluded);$('recipe-results-link').textContent='Recipes are in the Recipes tab ('+savedRecipes(videos,excluded).length+')';
   const projects=state.projects||[],routes=displayRoutes(state.videos,projects,excluded);
   renderSent();$('coachlab-auto').checked=state.coachlab?.auto!==false;$('coachlab-auto').disabled=!state.coachlab?.configured;$('coachlab-auto-note').textContent=state.coachlab?.configured?'':'CoachLab is not connected: add its address and key to the .env file, then restart.';
-  renderProjects(projects,routes.matched,state.coachlab);$('project-results-link').textContent='Videos matched to a project are in Project ideas ('+routes.matched.length+')';
+  renderProjects(projects,routes.matched,state.coachlab);board.paint();$('project-results-link').textContent='Videos matched to a project are in Project ideas ('+routes.matched.length+')';
   const ideas=collectNewIdeas(routes.research.filter(v=>v.status!=='skipped'&&v.status!=='failed'),projects);
   const uniqueIdeas=[...new Map(ideas.map(idea=>[idea.video.id,idea])).values()];
   $('new-ideas').replaceChildren(...(uniqueIdeas.length?uniqueIdeas.map(({video})=>{const item=el('article',undefined,'idea');const heading=el('h3');const title=el('button',video.result?.title||video.title,'card-title');title.onclick=()=>openFullResult(video);heading.append(title);item.append(heading,thumbnailNode(document,video.thumbnailUrl),el('p',shortSummary(video),'result-summary'));
@@ -358,6 +382,12 @@ function render(){
   const counts=[['Discovered',totals.discovered,'All saved posts in your library.'],['Sent',totals.sent,'Finished here: sent to Personafy or CoachLab.'],['Excluded',totals.excluded,'Collections and visual references set aside.'],['Left to do',totals.left,'Not started or waiting for a summary.'],['Summary ready',totals.summary,'DeepSeek notes saved; claims not checked.'],['Failed',totals.failed,'Posts that could not be read.']];
   const cleanup=state.mediaCleanup||{posts:0,bytes:0};$('media-freed').textContent=cleanup.posts?'Disk space freed: '+(cleanup.bytes/1048576).toFixed(1)+' MB from '+cleanup.posts+' analyzed post'+(cleanup.posts===1?'':'s')+'.':'Disk space freed: none yet.';
   $('stats').replaceChildren(...counts.map(([label,value,explanation])=>{const box=el('div',undefined,'stat');box.append(el('strong',String(value)),el('span',label),el('p',explanation,'count-explanation'));return box;}));
+  // Move a selection into the shared shelf to choose any project or Trash.
+  for(const [id,selection] of [['send-personafy-references',personafyReferenceSelected],['personafy-send-selected',personafySelected]]){
+    if($(id+'-organize'))continue;
+    const organize=el('button','Organize selected','secondary');
+    organize.id=id+'-organize';organize.onclick=()=>board.choose([...selection]);$(id).after(organize);
+  }
   const library=libraryView(videos,excluded),names=library.names,toDoVideos=library.videos.filter(v=>!hasDeepSeekResult(v)||['pending','retry_wait','running'].includes(v.status));if(!names.includes(filter))filter='All';
   const matches=(x,name)=>name==='All'||(name==='Unassigned'?x.collections.length===0:x.collections.includes(name));
   $('collections').replaceChildren(...names.map(name=>{const button=el('button',undefined,name===filter?'selected':'');button.append(el('span',name),el('span',String(toDoVideos.filter(x=>matches(x,name)).length)));button.onclick=()=>{filter=name;render();};return button;}));
@@ -415,7 +445,7 @@ function render(){
   $('batch-progress').textContent=q.prepareOnly?
     (q.running?'Preparing media':q.active?'Finishing download':'Preparation ended')+' · '+q.readyCount+' of '+q.batchSize+' ready · '+seconds(q.elapsedMs)+' · No AI calls':
     progress+prepTime+(q.elapsedMs?' · Batch time '+seconds(q.elapsedMs):'')+(q.running?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':'');
-  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));
+  $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');if(video)row.append(thumbnailNode(document,video.thumbnailUrl));row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));
    // How long each step took for this post.
    const times=stepTimes(post.timings,{provider:video?.result?.provenance?.provider});if(times)row.append(el('p','Time per step: '+times,'small step-times'));return row;}));
   if(!posts.length)$('batch-posts').append(el('li',q.prepareOnly?'Check the next batch preview for prepared media.':'Choose a collection and start a batch to see its posts.','small'));
@@ -434,7 +464,7 @@ function render(){
   // Pending posts can already have a cover from Saved, before a research result exists.
   $('library-items').replaceChildren(...selected.slice(0,visibleLimit).map(video=>{const row=el('article',undefined,'library-row'+(batchIds.has(video.id)?' batch-picked':''));const title=previewTitle(video)||'Saved post';
     const heading=el('div',undefined,'library-heading');
-    if(video.thumbnailUrl)heading.append(thumbnailNode(document,video.thumbnailUrl));
+    heading.append(thumbnailNode(document,video.thumbnailUrl));
     heading.append(postTitleLink(video,title.length>130?title.slice(0,127)+'…':title));
     row.append(heading,el('span',videoStatus(video),'pill'));const link=el('a','Original post');link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);if(video.status==='failed'){row.append(el('p',failedReason(video),'small'));const retry=el('button','Try again','secondary');retry.onclick=()=>action('/api/retry',{id:video.id}).catch(()=>{});row.append(retry);}if(collectionExcluded(video,excluded))row.append(el('span','Excluded collection','pill'));if(visualReference(video))row.append(el('span','Skipped: visual reference','pill'));if(video.septemberOnly)row.append(el('span','September export only','pill'));return row;}));
   if(!selected.length)$('library-items').append(el('p','No posts left to do in this collection. Finished notes are in Research results.'));
@@ -604,7 +634,7 @@ function renderExclusions(videos,excluded){
 }
 function renderSkipped(videos,excluded){
  const skipped=videos.filter(v=>!v.sentTo&&(collectionExcluded(v,excluded)||visualReference(v)||v.status==='skipped')).sort((a,b)=>Number(visualReference(b))-Number(visualReference(a)));$('skipped-summary').textContent='Give me more — '+skipped.length+' excluded posts';
- $('skipped-items').replaceChildren(...skipped.slice(0,skippedLimit).map(video=>{const row=el('div',undefined,'skipped-row');const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';row.append(thumbnailNode(document,video.thumbnailUrl),postTitleLink(video),open,el('p',visualReference(video)?'Excluded: visual reference':collectionExcluded(video,excluded)?'Excluded collection':video.result?.classificationReason||video.result?.extraction?.reason||'Excluded: this post has no supported video.','small'));const retry=el('button','Not reference — analyze it','secondary');retry.onclick=()=>action('/api/reference/override',{id:video.id}).then(result=>{if(result)message(result.message);}).catch(()=>{});if(collectionExcluded(video,excluded)||visualReference(video))row.append(retry);return row;}));
+ $('skipped-items').replaceChildren(...skipped.slice(0,skippedLimit).map(video=>{const row=el('div',undefined,'skipped-row');const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';row.append(thumbnailNode(document,video.thumbnailUrl),postTitleLink(video),open,el('p',visualReference(video)?'Excluded: visual reference':collectionExcluded(video,excluded)?'Excluded collection':video.result?.classificationReason||video.result?.extraction?.reason||'Excluded: this post has no supported video.','small'));const retry=el('button','Not reference — analyze it','secondary');retry.onclick=()=>action('/api/reference/override',{id:video.id}).then(result=>{if(result)message(result.message);}).catch(()=>{});if(collectionExcluded(video,excluded)||visualReference(video))row.append(retry);const organize=el('button','Organize','secondary');organize.onclick=()=>board.choose([video.id]);row.append(organize);return row;}));
  if(!skipped.length)$('skipped-items').append(el('p','No skipped posts.','small'));if(skipped.length>skippedLimit){const more=el('button','Show 10 more skipped posts','secondary');more.onclick=()=>{skippedLimit+=10;render();};$('skipped-items').append(more);}
 }
 let renderedProjects='';

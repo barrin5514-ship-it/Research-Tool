@@ -91,6 +91,20 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
   let coachlabRun=Promise.resolve();
   // Once a minute, so a post leaves soon after its analysis is saved. The automatic send can be switched off on the page.
   const coachlabTimer=setInterval(()=>{coachlabRun=coachlab.tick().catch(()=>0);},60000);coachlabTimer.unref();
+  // Check a single flagged link in idle time. Leave ambiguous pages alone for a day.
+  // A sign-in warning pauses automatic checks until the owner checks links again.
+  let checking=Promise.resolve();
+  const reviewTimer=setInterval(()=>{
+    if(!browserSession?.referenceMetadata||researchBusy()||sync.running||wishlist.running||referenceHandoff.running||enrichment.stopped)return;
+    const next=store.postChecks().find(row=>row.state==='review'&&(!row.checked||Date.now()-row.checked>86400000)&&store.get(row.id));
+    if(!next)return;
+    Object.assign(enrichment,{running:true,total:1,done:0,message:'Checking Instagram availability…'});
+    checking=verifyPosts({store,browser:browserSession,ids:[next.id]})
+      .then(result=>Object.assign(enrichment,result))
+      .catch(()=>{enrichment.stopped='Check the Instagram connection before continuing.';})
+      .finally(()=>{enrichment.running=false;});
+  },300000);
+  reviewTimer.unref();
   const server = createServer(async (req,res) => {
     const origin = `http://127.0.0.1:${server.address()?.port || port}`;
     const send = (status,body,type='application/json; charset=utf-8') => {
@@ -105,7 +119,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(req.method==='GET'&&path.startsWith('/api/thumbnails/')){try{return send(200,await readThumbnail(thumbnailRoot,path.slice('/api/thumbnails/'.length)),'image/jpeg');}catch{return send(404,{error:'Thumbnail unavailable'});}}
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
-      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),postChecks:store.postChecks(),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:coachlab.configured,auto:coachlab.auto,sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
+      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',libraryFiles:store.setting('library-files',{}),savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),postChecks:store.postChecks(),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:coachlab.configured,auto:coachlab.auto,sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
         limitations:['Choose up to 25 videos. The next video downloads while the current one is analyzed; Instagram requests stay 20 seconds apart.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
@@ -136,6 +150,24 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         const addedIds=items.filter(item=>!store.get(item.shortcode)).map(item=>item.shortcode);return send(200,{...store.import(items),ids:items.map(item=>item.shortcode),addedIds});
       }
       if(path==='/api/reference-handoff/settings')return send(200,referenceHandoff.configure(body.enabled,body.backfill));
+      // Filing is local. Only a separate confirmed send can contact another app.
+      // Retry returns failed items to waiting without starting a paid run.
+      if(path==='/api/library/retry'){
+        if(body.confirmed!==true||!Array.isArray(body.ids)||!body.ids.length||body.ids.length>25||researchBusy())throw Error('Choose up to 25 failed posts while the library is idle.');
+        store.transaction(()=>{
+          for(const id of new Set(body.ids)){
+            if(store.get(id)?.status!=='failed')throw Error('The selection changed. Choose failed posts.');
+            store.retry(id);
+          }
+        });
+        return send(200,{message:'Returned to waiting. Exclusions still apply.'});
+      }
+      if(path==='/api/library/organize'){
+        if(body.confirmed!==true)throw Error('Confirm your selection first.');
+        if(referenceHandoff.running||coachlab.running||sync.running||enrichment.running)throw Error('Wait for the active check or send to finish.');
+        const count=store.organize(body.ids,body.destination);
+        return send(200,{message:body.destination==='trash'?'Moved '+count+' to Trash. Restore from Instagram checks and Trash.':'Updated '+count+' local links. Analysis settings unchanged.'});
+      }
       // Manual Trash is reversible and separate from automatic removal checks.
       if(path==='/api/reference-handoff/trash'){
         if(body.confirmed!==true)throw Error('Confirm moving the selected posts to Trash.');
@@ -233,12 +265,12 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if (path === '/api/retry') {if(queue.active.has(body.id))throw Error('Wait for this post to finish.');store.retry(body.id);return send(200,{ok:true});}
       if (path === '/api/review') {store.review(body.id,body.status);return send(200,{ok:true});}
       if (path === '/api/shutdown' && onShutdown) {send(200,{ok:true});setImmediate(()=>onShutdown());return;}
-      if(path==='/api/coachlab/send')return send(200,await coachlab.send(Array.isArray(body.ids)?body.ids:[body.id]));
+      if(path==='/api/coachlab/send')return send(200,await coachlab.send(Array.isArray(body.ids)?body.ids:[body.id],body.confirmLinks===true));
       return send(404,{error:'Not found'});
     } catch(e) { return send(e.status || 400,{error:e.message || 'Request failed'}); }
   });
-  server.maintenanceClose=async()=>{clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
-  server.on('close',()=>clearInterval(timer));
+  server.maintenanceClose=async()=>{clearInterval(reviewTimer);await checking;clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
+  server.on('close',()=>{clearInterval(timer);clearInterval(reviewTimer);});
   return server;
 }
 

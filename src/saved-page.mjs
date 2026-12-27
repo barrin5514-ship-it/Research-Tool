@@ -47,6 +47,12 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     }
     metadata.mediaCount=metadata.itemList?.itemCount??null;
     if(metadata.itemList)metadata.hasVideo=metadata.itemList.items.some(item=>item.kind==='video');
+    // A private notice must refer to this exact signed-in page. A redirect,
+    // login prompt, suggested article or genuine media never counts as proof.
+    if(!metadata.itemList&&!warning.article&&warning.signedIn&&warning.path===new URL(postUrl).pathname&&
+      /^this account is private[.!]?$/im.test(warning.text)&&!/log in|sign in/i.test(warning.text)){
+      throw Object.assign(Error('Instagram shows a private account.'),{code:'POST_UNAVAILABLE',privateNotice:true});
+    }
     // Some error screens still contain suggested videos. The tab title can identify
     // an error even when those suggestions make the page look like a real post.
     if(!metadata.itemList&&/^page not found\s*[•·|–-]\s*instagram$/i.test(metadata.pageTitle?.trim()||'')){
