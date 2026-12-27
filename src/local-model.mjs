@@ -1,4 +1,4 @@
-// Loads a vision model on this computer's graphics card for one job, and gives the memory back afterwards.
+// Loads a local vision model for one job or one batch and releases its graphics memory afterward.
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {homedir} from 'node:os';
@@ -13,29 +13,58 @@ export const LOCAL_MODELS=[{name:'qwen3-vl-4b-instruct',needs:5500},{name:'qwen3
 const IDENTIFIER='research-video';
 
 /** Runs work(modelName) while the model is loaded. */
-export function createLocalModel({cli=lms,models=listed,gpu=freeGpu,list=LOCAL_MODELS}={}){
-  return async(work,{signal}={})=>{
+export function createLocalModel({cli=lms,models=listed,gpu=freeGpu,list=LOCAL_MODELS,keepWarm=false}={}){
+  // Only the single analysis worker may keep its own model between posts in a batch.
+  let warm;
+  const release=async()=>{
+    if(!warm)return;
+    warm=undefined;
+    await cli('unload',IDENTIFIER).catch(()=>{/* LM Studio also has an idle timeout. */});
+  };
+  const runModel=async(work,{signal}={})=>{
     let loaded;
     try{
       let known;
       try{known=await models();}catch{await cli('daemon','up');await cli('server','start','--bind','127.0.0.1','-p','1234');known=await models();}
       if(known.some(x=>x.state==='loaded'&&x.id==='personafy-visual'))throw Error('Personafy is using the graphics card.');
-      // A copy left from an earlier run would take the memory this one needs.
-      if(known.some(x=>x.state==='loaded'&&x.id===IDENTIFIER))await cli('unload',IDENTIFIER).catch(()=>{});
-      const free=await gpu();
-      for(const model of list){
-        if(free<model.needs)continue;
-        signal?.throwIfAborted();
-        try{await cli('load',model.name,'--identifier',IDENTIFIER,'-c','12288','--parallel','1','--gpu','max','--ttl','600','-y');loaded=model.name;break;}catch{/* try the smaller one */}
+      // Reuse only a model loaded by this worker that LM Studio still reports as ready.
+      const present=known.some(x=>x.state==='loaded'&&x.id===IDENTIFIER);
+      if(warm&&present)loaded=warm;
+      else{
+        warm=undefined;
+        // A copy left from an earlier run would take the memory this one needs.
+        if(present)await cli('unload',IDENTIFIER).catch(()=>{});
+        const free=await gpu();
+        for(const model of list){
+          if(free<model.needs)continue;
+          signal?.throwIfAborted();
+          try{await cli('load',model.name,'--identifier',IDENTIFIER,'-c','12288','--parallel','1','--gpu','max','--ttl','600','-y');loaded=model.name;break;}catch{/* try the smaller one */}
+        }
+        if(!loaded)throw Error('The graphics card is busy with something else.');
+        warm=loaded;
       }
-      if(!loaded)throw Error('The graphics card is busy with something else.');
     }catch(error){
+      await release();
       signal?.throwIfAborted();
       throw new LocalVideoError('The backup video model could not start. '+(/^(Personafy|The graphics)/.test(error?.message)?error.message:'Check that LM Studio is installed and open.'),{unavailable:true});
     }
-    try{return await work(loaded,IDENTIFIER);}
-    finally{await cli('unload',IDENTIFIER).catch(()=>{/* it also closes by itself after ten minutes */});}
+    try{
+      signal?.throwIfAborted();
+      return await work(loaded,IDENTIFIER);
+    }catch(error){
+      await release();
+      throw error;
+    }finally{
+      if(!keepWarm)await release();
+    }
   };
+  runModel.release=release;
+  return runModel;
 }
-/** The whole backup in one call: load a model, describe the post, free the graphics card again. */
-export const createBackupWatcher=({local=createLocalModel(),watcher=createLocalVideoWatcher}={})=>input=>local((name,identifier)=>watcher({name,identifier})(input),input);
+
+// Standalone checks release immediately. The server releases at the end of each batch.
+export function createBackupWatcher({keepWarm=false,local=createLocalModel({keepWarm}),watcher=createLocalVideoWatcher}={}){
+  const watch=input=>local((name,identifier)=>watcher({name,identifier})(input),input);
+  watch.release=()=>local.release?.();
+  return watch;
+}

@@ -120,3 +120,31 @@ test('the backup runs only for posts approved for DeepSeek',async t=>{
   batch.current={paid:[{id:'a1a'}],budget:{active:true,videos:[{id:'a1a'},{id:'b2b'}]}};
   assert.equal((await batch.describeVideo({job:{id:'a1a'}})).backup,true);assert.equal(await batch.describeVideo({job:{id:'b2b'}}),undefined);
 });
+
+// A video with complete notes goes straight to sorting. Missing text still needs OCR frames.
+test('decode extra video pictures only for incomplete notes',async t=>{
+  const {clip,options}=await setup(t);
+  for(const text of [['read already'],[]]){
+    const out=await processVideo(job(),{...options,fixturePath:clip,
+      watchVideo:async()=>({notes:{...RAW,onScreenText:text,speech:'heard'}})});
+    assert.equal(out.result.extraction.framesExtracted,text.length?0:1);
+    assert.equal(out.result.summary,'Sorted.');
+  }
+});
+
+// Simulate LM Studio and verify that one batch loads once and releases on completion or failure.
+test('warm backup reuses only its own live model and releases on errors',async()=>{
+  const calls=[];
+  let loaded=false;
+  const local=createLocalModel({keepWarm:true,gpu:async()=>6000,
+    models:async()=>loaded?[{id:'research-video',state:'loaded'}]:[],
+    cli:async action=>{loaded=action==='load';calls.push(action);}});
+  await local(async()=>NOTES);
+  await local(async()=>NOTES);
+  assert.deepEqual(calls,['load']);
+  await local.release();
+  await local.release();
+  assert.deepEqual(calls,['load','unload']);
+  await assert.rejects(local(async()=>{throw Error('No answer');}),/No answer/);
+  assert.deepEqual(calls,['load','unload','load','unload']);
+});

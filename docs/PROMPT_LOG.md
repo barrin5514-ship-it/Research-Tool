@@ -1787,3 +1787,15 @@ Repair now follows the selection or the displayed list in groups of 20. It reads
 The running dashboard was in local mode with Gemini unavailable. Restarted the idle server with the standard project launcher and verified DeepSeek and Gemini readiness. The offline shortcut still disables Gemini. Invalid Gemini answers now try the next model on the same upload. Qwen reused existing frame extraction in the backup path. The real local model described a synthetic picture correctly in 14.2 seconds. No paid analysis or live Google test was run. No end-to-end 100x improvement was measured.
 
 All 521 tests and four media smoke cases passed. Complete output is in FULL_TEST_OUTPUT_20261227_REPAIR.txt.
+
+## 2026-12-27 — Recover Saved covers and speed up video processing
+
+Bolo approved pushing bed751f to origin/master and asked to continue on the 1,114 missing covers and analysis time. The original commit was pushed and verified.
+
+The grid repair uses pictures already loaded by Research Agent's signed-in Instagram browser. It matches links by post code, skips blank tiles, preserves real titles and existing covers, and stops for access warnings. Run node scripts/repair-grid.mjs from the project folder for 30 screens, or supply a screen count up to 180. The dashboard now shows saved previews next to titles before analysis. A busy browser pauses individual repair at the current post.
+
+The All Saved checks recovered 830 images. A separate dashboard batch saved one and reported 19 unreadable while the grid used the browser. This brought coverage to 1,050 of 1,333 before checking the largest collection directly. No paid model calls were made. The running dashboard was updated after the separate batch stopped and reported DeepSeek and Gemini ready.
+
+With complete simulated video notes, a synthetic 12-second clip took a median 145 ms locally after the change versus 2,094 ms before (five runs each). Six redundant OCR frames were avoided. The real local Qwen backup described a synthetic picture in 10.346 seconds cold and 2.164 seconds warm. The model is released on error or at batch end. These measurements exclude live downloads and paid analysis. The 20-second Instagram request spacing remains.
+
+All 527 tests and four local media smoke checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_COVERS_AND_SPEED.txt.

@@ -535,11 +535,12 @@ export async function processVideo(job, {
           // When the download already read the page, it is not opened a second time.
           let metadata=downloaded.page;
           // A saved caption and cover avoid another Instagram visit and its waiting period.
-          if(!metadata && job.result?.caption && thumbnailRoot){
+          if(thumbnailRoot && !metadata?.thumbnailBase64){
             try{
               const cover=await readThumbnail(thumbnailRoot,thumbnailName(job.id));
               if(cover.length>2 && cover[0]===255 && cover[1]===216){
-                metadata={caption:job.result.caption};
+                // A grid cover avoids another image extraction, even when the caption still needs reading.
+                if(!metadata && job.result?.caption)metadata={caption:job.result.caption};
                 coverSaved=true;
                 result.thumbnail='/api/thumbnails/'+thumbnailName(job.id);
               }
@@ -613,7 +614,6 @@ export async function processVideo(job, {
       result.extraction.reason = `Clip duration exceeds the ${MAX_SECONDS}-second POC limit.`;
       return { status: 'skipped', result };
     }
-    frames.push(...await sampleFrames(input, duration, MAX_FRAMES, 'frame'));
     }
     // Takes pictures spread evenly through a video.
     async function sampleFrames(source, length, most, prefix, fillGaps = false) {
@@ -635,14 +635,6 @@ export async function processVideo(job, {
     }
     return taken;
     }
-    result.extraction.framesExtracted = frames.length;
-    if(thumbnailRoot&&!coverSaved&&!fixturePath){
-      try{
-        const frame=await pickThumbnailFrame({input:slides?null:input,attempt,frames,duration,ffmpeg,signal:attemptSignal});
-        if(frame)result.thumbnail=await retainFrameThumbnail({thumbnailRoot,attempt,framePath:frame,id:job.id,ffmpeg,signal:attemptSignal});
-      }catch{interruption(attemptSignal);result.extraction.warnings.push('A usable thumbnail could not be saved; No preview is shown.');}
-    }
-
     timings.prepare = Math.round(performance.now() - prepareBegan);
     // Gemini watches the real file first. If it cannot, the reason is noted and the older method below still runs.
     let videoNotes;
@@ -660,6 +652,22 @@ export async function processVideo(job, {
       interruption(attemptSignal);
       if (videoNotes) result.videoNotes = videoNotes;
     }
+    // A full video description with screen text needs no extra OCR pictures.
+    // Keep the original samples for incomplete notes, local vision and dark cover recovery.
+    const framesBegan = performance.now();
+    async function ensureFrames() {
+      if (!slides && !frames.length) frames.push(...await sampleFrames(input, duration, MAX_FRAMES, 'frame'));
+    }
+    if (!videoNotes?.onScreenText?.length) await ensureFrames();
+    if(thumbnailRoot&&!coverSaved&&!fixturePath){
+      try{
+        const frame=await pickThumbnailFrame({input:slides?null:input,attempt,frames,duration,ffmpeg,signal:attemptSignal,ensureFrames});
+        if(frame)result.thumbnail=await retainFrameThumbnail({thumbnailRoot,attempt,framePath:frame,id:job.id,ffmpeg,signal:attemptSignal});
+      }catch{interruption(attemptSignal);result.extraction.warnings.push('A usable thumbnail could not be saved; No preview is shown.');}
+    }
+
+    result.extraction.framesExtracted = frames.length;
+    timings.prepare += Math.round(performance.now() - framesBegan);
     // Whisper and OCR are the backup: each runs only when Gemini gave no speech or no on-screen text.
     const needSpeech = !videoNotes?.speech?.trim(), needText = !videoNotes?.onScreenText?.length;
     if (!needSpeech) { result.transcript = videoNotes.speech; result.extraction.transcriptionStatus = 'extracted'; }
@@ -848,7 +856,7 @@ async function nearlyBlack(path,ffmpeg,signal){
     return Boolean(match&&Number(match[1])<24);
   }catch{return true;}
 }
-async function pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal}){
+async function pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal,ensureFrames}){
   const target=Math.min(2,Math.max(0.2,duration/2));
   const candidate=path.join(attempt,'thumbnail-source.jpg');
   // input is empty for a slideshow: its first picture that is not black is used.
@@ -857,6 +865,8 @@ async function pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal})
     await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-ss',String(target.toFixed(3)),'-i',input,'-an','-sn','-dn','-frames:v','1','-vf',"scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease",'-q:v','4','-y',candidate],signal);
     if(!(await nearlyBlack(candidate,ffmpeg,signal)))return candidate;
   }catch{}
+  // A dark first choice still gets the full set of backup pictures.
+  await ensureFrames();
   const ordered=[...frames].sort((a,b)=>Math.abs(a.timeSeconds-2)-Math.abs(b.timeSeconds-2));
   for(const frame of ordered){if(!(await nearlyBlack(frame.path,ffmpeg,signal)))return frame.path;}
   return null;

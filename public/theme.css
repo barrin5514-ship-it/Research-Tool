@@ -956,3 +956,9 @@ html[data-theme="dark"] button:disabled {
 
 /* Show the entire portrait or landscape cover in the picker. */
 .personafy-pick-row .video-thumbnail { width: 84px; height: 84px; object-fit: contain; }
+
+/* Keep tall reel covers visible next to the title without cropping their edges. */
+#batch-preview li { display: list-item; overflow: auto; }
+.library-heading { display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.library-heading .video-thumbnail { width: 80px; height: 80px; object-fit: contain; margin: 0; flex: none; }
+#batch-preview .video-thumbnail { float: left; width: 72px; height: 72px; margin: 0 12px 0 0; object-fit: contain; }

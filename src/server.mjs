@@ -302,7 +302,8 @@ export async function start() {
     let settings={};try{settings=(await import('node:util')).parseEnv(await readFile(join(ROOT,'.env'),'utf8'));}catch{}
     const geminiKey=(process.env.GEMINI_API_KEY||settings.GEMINI_API_KEY||'').trim(),offline=Boolean(globalThis[Symbol.for('research-tool.approved-text-request')]);
     // A vision model on this computer takes over when Gemini cannot help. RESEARCH_VIDEO_BACKUP=0 switches it off.
-    const backup=process.platform==='win32'&&process.env.RESEARCH_VIDEO_BACKUP!=='0'?createBackupWatcher():null;
+    // The queue has one analysis worker. Reuse its backup until the batch finishes.
+    const backup=process.platform==='win32'&&process.env.RESEARCH_VIDEO_BACKUP!=='0'?createBackupWatcher({keepWarm:true}):null;
     const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,...geminiModels(settings,process.env),store,backup:Boolean(backup)}):null;
     if(!geminiKey)console.log('Gemini video analysis is off: add GEMINI_API_KEY to the .env file in the Research Agent folder, then restart.');
     batches=new BatchController({gemini,backup,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});

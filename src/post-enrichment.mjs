@@ -146,6 +146,11 @@ export async function enrichPosts({
       done += 1;
       advance(video,index);
     } catch (error) {
+      // A busy browser affects the entire batch. Keep the cursor on this post for a retry.
+      if(error.code==='BROWSER_BUSY'){
+        stopped='The Research Agent browser is in use. Wait for the current job to finish or close the sign-in window, then retry.';
+        break;
+      }
       // An unreadable post does not prove deletion. Stop on login and setup errors.
       if (!error.safetyStop && !error.dependencyMissing && !/sign-in browser|browser.*closed|ENOENT/i.test(error.message) && (error?.code === 'POST_UNAVAILABLE' || repair || /thumbnail|preview/i.test(error.message))) {
         // Keep existing files on failure and let later posts finish.

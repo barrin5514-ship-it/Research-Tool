@@ -7,7 +7,7 @@ export const COLLECTION_LIMIT=20;
 // Lists the named collection tiles on the Saved page ("All posts" and "Audio" are not collections).
 const COLLECTION_TILES=`Array.from(document.querySelectorAll('a[href]')).map(a=>{try{const u=new URL(a.href);const m=u.origin===location.origin&&u.pathname.match(/^\\/[^/]+\\/saved\\/([^/]+)(?:\\/[^/]+)?\\/?$/);if(!m||m[1]==='all-posts'||m[1]==='audio')return null;const name=((a.innerText||'').split('\\n')[0].trim()||(a.getAttribute?.('aria-label')||'').trim()).replace(/\\s+/g,' ').slice(0,300);return {url:u.href,name};}catch{return null;}}).filter(Boolean)`;
 /** Read-only Saved grid: never opens a post, clicks controls, downloads or extracts credentials. */
-export async function readSavedPage({browserPath,profile,known,active,startBrowser,wait=delay,collection,limit=30,skip,postUrl,captureVideo=false,captureThumbnail=false}){
+export async function readSavedPage({browserPath,profile,known,active,startBrowser,wait=delay,collection,limit=30,skip,previews,postUrl,captureVideo=false,captureThumbnail=false}){
  // A /reel/ link opens Instagram's reels viewer, which has no item list for the post. The same post's /p/ page does (25 Dec 2026).
  if(postUrl&&!captureVideo)postUrl=postUrl.replace(/(instagram\.com)\/reels?\//,'$1/p/');
  const browser=await startBrowser({browserPath,profileDir:profile,args:[`--user-data-dir=${profile}`,'--headless=new','--no-first-run','--no-default-browser-check','--disable-sync','--autoplay-policy=user-gesture-required','about:blank']});
@@ -82,6 +82,12 @@ if(captureThumbnail){
  // Up to 400 post links are read from the page (Codex audit, 20 Dec 2026): reading past known posts needs the links below the first 30. The
  // number of posts taken is still limited by collectSaved.
  const readGrid=options=>collectSaved({active,wait,snapshot:async()=>({...await evalPage(`({path:location.pathname,text:document.body?.innerText||'',password:!!document.querySelector('input[type=password]'),captcha:!!document.querySelector('iframe[src*=captcha]'),alert:!!document.querySelector('[role=alert]')?.textContent?.trim(),dialog:!!document.querySelector('[role=dialog]')?.textContent?.trim(),savedPage:/\\/saved(?:\\/|$)/.test(location.pathname),links:Array.from(document.querySelectorAll('main a[href]')).map(a=>a.href).filter(h=>/\\/(?:p|reels?)\\//.test(h)).slice(0,400)})`),blocked}),/* Goes to the bottom of what is loaded, so each look shows the next batch. A 500-pixel step needed several looks per batch and ran out early (25 Dec 2026). */scroll:()=>evalPage('window.scrollBy(0,document.body.scrollHeight||500)'),...options});
+ // A repair reads the existing grid pictures without opening each post or importing anything.
+ if(previews){
+   const {repairGrid}=await import('./grid-previews.mjs');
+   // Wait for the last tile before the cleanup below closes the browser.
+   return await repairGrid({evalPage,wait,active,blocked:()=>blocked,...previews});
+ }
  const result=await readGrid({known,limit,skip});
  // The hand-off already knows its collection. Normal sync asks which collections the new posts are in.
  if(collection||!result.items.length||!active())return result;

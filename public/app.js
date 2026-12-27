@@ -347,6 +347,8 @@ function render(){
   const preview=nextBatch(candidates,{size:Number($('batch-size').value),collection:[...collectionPicker.selectedOptions].map(o=>o.value),excluded});
   const previewScroll=$('batch-preview').scrollTop;
   $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&goesToDeepSeek(index))row.append(el('strong','DeepSeek · paid '));
+  // Grid covers are ready before analysis. Pair them with the same title as the waiting list.
+  if(video.thumbnailUrl)row.append(thumbnailNode(document,video.thumbnailUrl));
   row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
   $('batch-preview').scrollTop=previewScroll;
   $('batch-preview-count').textContent=preview.length+' posts in the next batch'+(q.running||q.active?' — updates as the current run finishes.':'.');
@@ -373,7 +375,12 @@ function render(){
   $('combine-status').textContent=state.combining?.running?'Combining saved ideas for '+state.combining.project+'…':state.combining?.error||'';
   $('recheck-status').textContent=state.rechecks?.running?`Re-checking ${state.rechecks.project}: ${state.rechecks.done} of ${state.rechecks.total} done · estimated spend USD ${state.rechecks.costUSD.toFixed(6)}`:state.rechecks?.error||'';
   const selected=toDoVideos.filter(x=>matches(x,filter)).sort((a,b)=>Boolean(b.result)-Boolean(a.result));
-  $('library-items').replaceChildren(...selected.slice(0,visibleLimit).map(video=>{const row=el('article',undefined,'library-row'+(batchIds.has(video.id)?' batch-picked':''));const title=video.result?.title||video.title;row.append(postTitleLink(video,title.length>130?title.slice(0,127)+'…':title),el('span',videoStatus(video),'pill'));const link=el('a','Original post');link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);if(video.status==='failed'){row.append(el('p',failedReason(video),'small'));const retry=el('button','Try again','secondary');retry.onclick=()=>action('/api/retry',{id:video.id}).catch(()=>{});row.append(retry);}if(collectionExcluded(video,excluded))row.append(el('span','Excluded collection','pill'));if(visualReference(video))row.append(el('span','Skipped: visual reference','pill'));if(video.septemberOnly)row.append(el('span','September export only','pill'));return row;}));
+  // Pending posts can already have a cover from Saved, before a research result exists.
+  $('library-items').replaceChildren(...selected.slice(0,visibleLimit).map(video=>{const row=el('article',undefined,'library-row'+(batchIds.has(video.id)?' batch-picked':''));const title=previewTitle(video)||'Saved post';
+    const heading=el('div',undefined,'library-heading');
+    if(video.thumbnailUrl)heading.append(thumbnailNode(document,video.thumbnailUrl));
+    heading.append(postTitleLink(video,title.length>130?title.slice(0,127)+'…':title));
+    row.append(heading,el('span',videoStatus(video),'pill'));const link=el('a','Original post');link.href=video.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);if(video.status==='failed'){row.append(el('p',failedReason(video),'small'));const retry=el('button','Try again','secondary');retry.onclick=()=>action('/api/retry',{id:video.id}).catch(()=>{});row.append(retry);}if(collectionExcluded(video,excluded))row.append(el('span','Excluded collection','pill'));if(visualReference(video))row.append(el('span','Skipped: visual reference','pill'));if(video.septemberOnly)row.append(el('span','September export only','pill'));return row;}));
   if(!selected.length)$('library-items').append(el('p','No posts left to do in this collection. Finished notes are in Research results.'));
   if(selected.length>visibleLimit){const more=el('button',`Show 25 more (${selected.length-visibleLimit} remaining)`,'secondary');more.onclick=()=>{visibleLimit+=25;render();};$('library-items').append(more);}
   const researched=routes.research.filter(x=>resultFilter==='needs-review'?x.result?.needsReview:resultFilter!=='just-finished'||batchIds.has(x.id));
@@ -388,9 +395,9 @@ function card(video,{includeId=true,scope=''}={}){
   const viewKey=scope?scope+':'+video.id:video.id;
   const box=el('article',undefined,'result'),top=el('div',undefined,'result-top'),heading=el('div');
   if(includeId)box.id='result-'+encodeURIComponent(video.id);
-  const title=video.result?.title||video.title;
+  const title=previewTitle(video)||'Saved post';
   heading.append(el('h3',title.length>180?title.slice(0,177)+'…':title),el('div',(video.collections.join(' · ')||'Unassigned')+` · ${video.attempts} attempt(s)`+(video.result?.provenance?.provider==='deepseek'?' · DeepSeek':''),'meta'));
-  top.append(heading,el('span',videoStatus(video),'pill'));box.append(top);if(video.result)box.append(thumbnailNode(document,video.thumbnailUrl));
+  top.append(heading,el('span',videoStatus(video),'pill'));box.append(top);if(video.thumbnailUrl||video.result)box.append(thumbnailNode(document,video.thumbnailUrl));
   if(['pending','retry_wait'].includes(video.status)&&video.result?.provenance?.provider==='deepseek')box.append(el('p','Queued for another analysis. Start a batch to run it; the notes below are from the previous analysis.','small'));
   if(video.septemberOnly)box.append(el('p','September export only','pill'));
   // A post DeepSeek was unsure about: say why and let the owner choose the project.

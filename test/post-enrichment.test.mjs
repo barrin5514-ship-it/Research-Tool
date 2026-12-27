@@ -114,3 +114,19 @@ test('repair follows selection order, continues after failure and resumes on the
   assert.deepEqual(seen,ids);
   assert.equal(store.get('Middle').title,'Caption Middle');
 });
+
+// A locked browser is a batch problem. Do not wait for the same lock on twenty different posts.
+test('busy browser pauses the repair without passing over the current post',async t=>{
+  const store=new LibraryStore(':memory:');
+  t.after(()=>store.close());
+  const ids=['Busy01','Busy02'];
+  store.import(ids.map(shortcode=>({shortcode,title:'Saved',url:'https://www.instagram.com/p/'+shortcode+'/',collections:[]})));
+  let attempts=0;
+  const result=await enrichPosts({store,ids,repair:true,wait:async()=>{},browser:{postPreview:async()=>{
+    attempts++;
+    throw Object.assign(Error('In use'),{code:'BROWSER_BUSY'});
+  }}});
+  assert.equal(attempts,1);
+  assert.match(result.stopped,/browser is in use/);
+  assert.equal(store.setting('preview-next',null),null);
+});
