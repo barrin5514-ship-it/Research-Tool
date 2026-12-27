@@ -159,7 +159,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
         // Both actions share the browser lock and the dashboard progress display.
         const work=path.endsWith('/verify')?verifyPosts:enrichPosts;
         work({store,browser:browserSession,thumbnailRoot,ids,repair:body.repair===true,onProgress:progress=>{enrichment.done=progress.done;enrichment.total=progress.total;}})
-          .then(result=>{enrichment.done=result.done;enrichment.total=result.total;enrichment.stopped=result.stopped;enrichment.message=result.message;})
+          // Keep the count of links checked even when none of them returned a new cover.
+          .then(result=>{enrichment.done=Math.max(enrichment.done,result.done);enrichment.total=result.total;enrichment.stopped=result.stopped;enrichment.message=result.message;})
           .catch(error=>{enrichment.stopped=error.message;enrichment.message=error.message;})
           .finally(()=>{enrichment.running=false;});
         return send(200,{message:work===verifyPosts?'Checking flagged links…':'Loading captions and thumbnails one at a time. This can take a few minutes.'});
@@ -318,7 +319,8 @@ export async function start() {
     // A vision model on this computer takes over when Gemini cannot help. RESEARCH_VIDEO_BACKUP=0 switches it off.
     // The queue has one analysis worker. Reuse its backup until the batch finishes.
     const backup=process.platform==='win32'&&process.env.RESEARCH_VIDEO_BACKUP!=='0'?createBackupWatcher({keepWarm:true}):null;
-    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,...geminiModels(settings,process.env),store,backup:Boolean(backup)}):null;
+    // Keep inline posts under 8 MiB before base64. Larger posts use the file service.
+    const gemini=geminiKey&&!offline?createVideoWatcher({apiKey:geminiKey,inlineBytes:8*1024*1024,...geminiModels(settings,process.env),store,backup:Boolean(backup)}):null;
     if(!geminiKey)console.log('Gemini video analysis is off: add GEMINI_API_KEY to the .env file in the Research Agent folder, then restart.');
     batches=new BatchController({gemini,backup,store,queue,local:researchProvider==='local'&&localAIEnabled,dataRoot:join(data,'batches'),apiKey:deepseekKey,fetcher:splitFetch,onUsage:record=>recordUsage(USAGE_FILE,record)});
     const rechecks=new ProjectRechecks({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches.starting,onUsage:record=>recordUsage(USAGE_FILE,record)});

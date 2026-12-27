@@ -78,3 +78,21 @@ test('unavailable and private pages are distinguished from generic missing pictu
   assert.match(missingPreviewReason({text:'This account is private'}),/private account/);
   assert.match(missingPreviewReason({text:''}),/No thumbnail/);
 });
+
+// A recommended video on an error screen must never supply another post's cover.
+test('missing-page titles and engagement counts are not post captions',async()=>{
+  const {previewTitle}=await import('../public/add-links.mjs');
+  const {captionText}=await import('../src/post-enrichment.mjs');
+  const title='Page not found • Instagram';
+  const counters='22K likes, 513 comments - sample.creator on July 28, 2026';
+  assert.equal(captionText(title),'');
+  assert.equal(captionText(counters),'');
+  assert.match(previewTitle({id:'Test01',title}),/Link needs review/);
+  assert.equal(previewTitle({id:'Test01',title:counters}),'Instagram post from @sample.creator');
+  const cdp={on:()=>()=>{},send:async(method,params)=>{
+    if(method!=='Runtime.evaluate')return {};
+    return {result:{value:params.expression.includes('application/json')?[]:{path:'/p/Test01/',article:true,hasVideo:true,pageTitle:title,text:''}}};
+  }};
+  await assert.rejects(readSavedPage({postUrl:'https://www.instagram.com/p/Test01/',captureThumbnail:true,wait:async()=>{},startBrowser:async()=>({cdp,stop:async()=>{}})}),
+    error=>error.code==='POST_UNAVAILABLE'&&!error.removalNotice);
+});

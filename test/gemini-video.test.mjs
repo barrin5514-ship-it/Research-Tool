@@ -58,6 +58,18 @@ test('the official SDK sends the real file, waits, asks for JSON, then deletes t
   assert.equal(seen.at(-1).method,'DELETE');
   // The key travels in a header only, and the upload does not carry the post code or file path.
   assert.ok(seen.every(x=>!x.url.includes('fixture-key')&&!x.body.includes('input.mp4')));
+  // The installed SDK must send exactly the same file bytes and instructions in one request.
+  seen.length=0;
+  let timing;
+  await analyzeVideo({client,model:GEMINI_DEFAULT_MODEL,file:await clip(t),inlineBytes:1024,onTiming:value=>timing=value});
+  assert.equal(seen.length,1);
+  const direct=JSON.parse(seen[0].body);
+  assert.equal(Buffer.from(direct.input[0].data,'base64').toString(),'fake video bytes');
+  assert.equal(direct.input[0].mime_type,'video/mp4');
+  assert.deepEqual(direct.input[1],request.input[1]);
+  assert.deepEqual(direct.response_format,request.response_format);
+  assert.equal(timing.geminiAttempts,1);
+  assert.equal(timing.geminiInline,1);
 });
 
 test('the uploaded copy is deleted after a failure too, and a failed delete is only a warning',async t=>{
@@ -262,4 +274,18 @@ test('carousel transfers are bounded, ordered and cleaned on partial failure',as
     }
     assert.equal(peak,3);
   }
+});
+
+// Size limits apply to the whole post, and only a confirmed body rejection retries the transfer.
+test('direct media respects the combined size and falls back only for oversized requests',async t=>{
+  const items=[{path:await clip(t,'one'),kind:'image'},{path:await clip(t,'two'),kind:'image'}];
+  const client=fakeClient({states:['ACTIVE']});
+  await analyzeVideo({client,model:'m',items,inlineBytes:5});
+  assert.deepEqual(client.calls,['upload','upload','analyze','delete','delete']);
+  const rejected=fakeClient({states:['ACTIVE'],answers:[apiError(413,'too large'),NOTES]});
+  await analyzeVideo({client:rejected,model:'m',items,inlineBytes:6});
+  assert.deepEqual(rejected.calls,['analyze','upload','upload','analyze','delete','delete']);
+  const refused=fakeClient({answers:[apiError(403,'refused')]});
+  await assert.rejects(analyzeVideo({client:refused,model:'m',items,inlineBytes:6}));
+  assert.deepEqual(refused.calls,['analyze']);
 });

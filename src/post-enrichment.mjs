@@ -22,6 +22,9 @@ async function isDarkThumbnail(file){
 
 // The visible caption, not Instagram's "12K likes ... on date" description.
 export function captionText(value){
+  // A counter line or browser error is not a caption. Use the creator if available.
+  if(/^page not found\s*[•·|–-]\s*instagram$/i.test(String(value||'').trim())||
+    /^[\d.,]+[kmb]? likes?, [\d.,]+[kmb]? comments? - [a-z0-9._]+ on [a-z]+ \d{1,2}, \d{4}$/i.test(String(value||'').trim()))return '';
   const caption=captionFirstLine(value);
   return /^[A-Za-z0-9._]+\s+on\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}$/.test(caption)?'':caption;
 }

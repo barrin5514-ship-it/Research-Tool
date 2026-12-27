@@ -2,7 +2,7 @@
 // Uses Google's official Gen AI SDK. The key comes from GEMINI_API_KEY and is never printed, saved or put in an error.
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {open} from 'node:fs/promises';
+import {open,stat,readFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 export const GEMINI_DEFAULT_MODEL='gemini-3.8-flash';
@@ -102,26 +102,39 @@ async function inGroups(files,work){
 }
 
 /** One post: upload its video (or every picture and video of a slideshow), wait until Google has prepared it, analyze, then always delete the uploaded copies. */
-export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],file,items,signal,pollMs=3000,readyMs=180000,onWarning=()=>{},onModel=()=>{},onProblem=()=>{}}){
+export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],file,items,signal,inlineBytes=0,onTiming=()=>{},pollMs=3000,readyMs=180000,onWarning=()=>{},onModel=()=>{},onProblem=()=>{}}){
+  // Small posts can travel in one request without resizing or cutting any media.
+  const media=items||[{path:file,kind:'video'}];
   const uploads=[];
+  let direct=false,started=performance.now(),modelMs=0,attempts=0;
   // A neutral name: the post code and the file path stay on this computer.
   const send=async(path,kind)=>{
     const mimeType=kind==='image'?'image/jpeg':await videoType(path);
+    if(direct)return {type:kind,data:await readFile(path,{encoding:'base64',signal}),mime_type:mimeType};
     const uploaded=await client.files.upload({file:path,config:{mimeType,displayName:kind,abortSignal:signal}});uploads.push(uploaded);
     const until=Date.now()+readyMs;let info=uploaded;
+    let firstCheck=true;
     while(info.state!=='ACTIVE'){
       if(info.state==='FAILED')throw new GeminiError('GEMINI_FILE','Google could not read this video file.');
       if(Date.now()>until)throw new GeminiError('GEMINI_SLOW','Google took too long to prepare this video.');
-      await sleep(pollMs,undefined,{signal});
+      // Catch quickly processed files without increasing the sustained polling rate.
+      await sleep(firstCheck?Math.min(700,pollMs):pollMs,undefined,{signal});
+      firstCheck=false;
       info=await client.files.get({name:uploaded.name,config:{abortSignal:signal}});
     }
     return {type:kind,uri:info.uri||uploaded.uri,mime_type:mimeType};
   };
   try{
-    const input=await inGroups(items||[{path:file,kind:'video'}],async item=>{
+    // Bound the whole carousel together, including every picture and video.
+    if(inlineBytes>0){
+      const sizes=await Promise.all(media.map(item=>stat(item.path)));
+      direct=sizes.every(info=>info.isFile()&&info.size>0)&&sizes.reduce((n,f)=>n+f.size,0)<=inlineBytes;
+    }
+    const prepare=()=>inGroups(media,async item=>{
       signal?.throwIfAborted();
       return send(item.path,item.kind);
     });
+    let input=await prepare();
     // store:false asks Google not to keep this request for later retrieval. The SDK's own hidden retries are off: tries are counted below.
     const ask=(name,limitMs)=>client.interactions.create({model:name,store:false,
       input:[...input,{type:'text',text:items?SLIDES_PROMPT:PROMPT}],
@@ -133,7 +146,23 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
       const next=models[index+1];
       // The same uploaded copy is used for every model, so the video is not sent again.
       try{
-        const answer=await ask(name,next?90000:180000);
+        // Record only durations and counts. Never record the request or the reply.
+        const run=async()=>{
+          const begin=performance.now();
+          attempts++;
+          try{return await ask(name,next?90000:180000);}
+          finally{modelMs+=performance.now()-begin;}
+        };
+        let answer;
+        try{answer=await run();}
+        catch(error){
+          // A rejected request body gets one try via the normal file service.
+          // Do not duplicate a generation on a timeout, quota error or refusal.
+          if(!direct||signal?.aborted||Number(error.status??error.statusCode)!==413)throw error;
+          direct=false;
+          input=await prepare();
+          answer=await run();
+        }
         let raw;
         try{raw=JSON.parse(answer.output_text);}
         catch{throw new GeminiError('GEMINI_BAD_ANSWER','Gemini returned unreadable notes.');}
@@ -155,6 +184,7 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
     // Runs after success, failure and cancel. Google also removes uploads by itself after 48 hours.
     await inGroups(uploads,async uploaded=>{if(uploaded?.name)await client.files.delete({name:uploaded.name,config:{abortSignal:AbortSignal.timeout(20000)}}).catch(()=>onWarning('The copy uploaded to Google could not be deleted. Google removes it within 48 hours.'));
     });
+    onTiming({geminiRequest:Math.round(modelMs),geminiFiles:Math.round(performance.now()-started-modelMs),geminiAttempts:attempts,geminiInline:direct?1:0});
   }
 }
 
@@ -167,7 +197,7 @@ export async function geminiClient(apiKey){
  * Returns {notes} from the saved copy or from Gemini, or {warning} when the older method should be used instead.
  * Only a used-up limit is thrown, so the batch can stop and carry on next time.
  */
-export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,fallbackModel='',moreModels=[],backup=false,now=Date.now,store,client,wait=(ms,signal)=>sleep(ms,undefined,{signal}),log=line=>console.warn(line),pollMs}){
+export function createVideoWatcher({apiKey,inlineBytes=0,model=GEMINI_DEFAULT_MODEL,fallbackModel='',moreModels=[],backup=false,now=Date.now,store,client,wait=(ms,signal)=>sleep(ms,undefined,{signal}),log=line=>console.warn(line),pollMs}){
   let line=Promise.resolve(),ready=client;
   // backup: another way of watching is ready on this computer, so there is no point in waiting for Google.
   // A model that has a problem rests for a while. Without this, every video would lose time asking it again.
@@ -177,7 +207,7 @@ export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,fallbackMo
     if(until)resting.set(name,{until,problem});
   };
   const awake=()=>[model,fallbackModel,...moreModels].filter(name=>name&&!(resting.get(name)?.until>now()));
-  const watch=async({job,inputPath,items,signal})=>{
+  const watch=async({job,inputPath,items,signal,onTiming})=>{
     // The same video is never sent twice, even when it was saved under two posts.
     const hash=items?createHash('sha256').update((await Promise.all(items.map(x=>fileHash(x.path)))).join()).digest('hex'):await fileHash(inputPath),saved=store.videoNotes(job.id,hash);
     if(saved)return {notes:{...saved.notes,model:saved.model}};
@@ -190,7 +220,7 @@ export function createVideoWatcher({apiKey,model=GEMINI_DEFAULT_MODEL,fallbackMo
         ready??=await geminiClient(apiKey);
         // Remember which model really answered, so the saved notes say so.
         let used=first;
-        const notes=await analyzeVideo({client:ready,model:first,moreModels:others,onModel:name=>{used=name;},onProblem:rest,file:inputPath,items,signal,onWarning:log,...(pollMs!==undefined?{pollMs}:{})});
+        const notes=await analyzeVideo({client:ready,inlineBytes,onTiming,model:first,moreModels:others,onModel:name=>{used=name;},onProblem:rest,file:inputPath,items,signal,onWarning:log,...(pollMs!==undefined?{pollMs}:{})});
         // Saved before DeepSeek is asked, so a later problem never costs a second look.
         store.saveVideoNotes({videoId:job.id,hash,model:used,notes});
         return {notes:{...notes,model:used}};

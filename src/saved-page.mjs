@@ -47,6 +47,11 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     }
     metadata.mediaCount=metadata.itemList?.itemCount??null;
     if(metadata.itemList)metadata.hasVideo=metadata.itemList.items.some(item=>item.kind==='video');
+    // Some error screens still contain suggested videos. The tab title can identify
+    // an error even when those suggestions make the page look like a real post.
+    if(!metadata.itemList&&/^page not found\s*[•·|–-]\s*instagram$/i.test(metadata.pageTitle?.trim()||'')){
+      throw Object.assign(Error('Instagram shows an unavailable page. Removal is unconfirmed.'),{code:'POST_UNAVAILABLE'});
+    }
     // Never use a suggested post or its avatar on an unavailable page.
     if(!metadata.itemList&&!warning.article){
       const reason=missingPreviewReason(warning);

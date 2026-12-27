@@ -21,6 +21,8 @@ export function stepTimes(timings,{provider}={}){
  const name=(key,label)=>key==='summary'&&provider==='deepseek'?'DeepSeek summary':label;
  const length=ms=>{const seconds=Math.round(ms/1000);return ms<950?'under 1s':seconds<60?seconds+'s':Math.floor(seconds/60)+'m '+seconds%60+'s';};
  const used=STEPS.filter(([key])=>Number.isFinite(timings[key])&&timings[key]>0).map(([key,label])=>name(key,label)+' '+length(timings[key]));
+ // Model requests include time sending inline data. A hit in the notes cache has no request.
+ if(timings.geminiAttempts)used.push('Gemini details · '+(timings.geminiInline?'inline media':'file handling '+length(timings.geminiFiles))+' · requests '+timings.geminiAttempts+' in '+length(timings.geminiRequest));
  const unused=STEPS.filter(([key])=>!(timings[key]>0)&&!['prepare','backup'].includes(key)).map(([key,label])=>name(key,label));
  return used.join(' · ')+(unused.length?' · Not used: '+unused.join(', '):'');
 }

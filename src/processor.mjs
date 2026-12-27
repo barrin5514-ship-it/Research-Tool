@@ -667,7 +667,9 @@ export async function processVideo(job, {
     let videoNotes;
     if (analyze && watchVideo) {
       try {
-        const watched = await timed('gemini', () => watchVideo({ job, inputPath: input, ...(slides ? { items: slides } : {}), durationSeconds: duration, signal: attemptSignal }));
+        // These details explain the existing Gemini total without counting it twice.
+        const onTiming=details=>Object.assign(timings,details);
+        const watched = await timed('gemini', () => watchVideo({ job,onTiming, inputPath: input, ...(slides ? { items: slides } : {}), durationSeconds: duration, signal: attemptSignal }));
         videoNotes = watched?.notes;
         if (watched?.warning) result.extraction.warnings.push(watched.warning);
       } catch (error) {

@@ -1821,3 +1821,13 @@ The six successful posts in the earlier benchmark accounted for 163.565 seconds 
 All 537 tests and four media checks passed. See FULL_TEST_OUTPUT_20261227_PREPARED_BATCH_AND_REVIEW.txt. The saved provider remains DeepSeek.
 
 All 21 requested signed-in checks finished, plus one newly flagged link from a separate dashboard run. None provided usable media or two explicit removal notices. All 22 stayed in Review. Local reference and test covers supplied no new exact matches. Two smaller Saved grids showed 288 and 35 distinct links respectively, with no additional covers. Instagram did not show the third collection by its saved name. All 277 cover gaps remain. The restarted dashboard served both the new preparation button and backend state.
+
+## 27 December 2026 — Faster Gemini transfers and missing cover checks
+
+Bolo asked how to bring Gemini below ten seconds without lowering quality and requested more work on the 277 missing previews. The recording at 2:01 showed an error screen in the picker. The picker now hides that old capture, shows review wording and replaces bare engagement counters with creator labels. A page with an Instagram error title and no matching media list cannot supply a new preview. The checked count no longer drops to zero after a repair pass with no usable images.
+
+The dashboard sends up to 8 MiB of combined media directly in the existing Gemini request. Larger posts and explicit HTTP 413 responses use the normal file service. Prompts, models, output schema and media bytes stay unchanged. The run details show request count, request duration and transfer method. A local SDK test with a recovered 5,361,706-byte video verified identical bytes in one request. No live model timing or quality comparison was made and no paid calls were started.
+
+Ten signed-in preview checks moved ten links to Review. Local reference matching found no new covers. Two of 26 unflagged downloader checks returned usable video files. Both generated thumbnails decoded successfully, leaving 275 missing. The original files remain prepared locally. No automatic removals or handoffs were made. The restarted dashboard showed Gemini enabled with DeepSeek still selected.
+
+All 539 tests and four media checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_GEMINI_INLINE_AND_COVERS.txt.
