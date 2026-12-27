@@ -94,3 +94,23 @@ test('enrichPosts stops on the first warning and keeps the rest untouched', asyn
   assert.match(result.stopped, /sign-in or security check/i);
   assert.equal(store.get('Stop1').title, 'Instagram post');
 });
+
+// A failed preview should leave the saved file alone and allow the next selected post to load.
+test('repair follows selection order, continues after failure and resumes on the next click',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'repair-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const jpeg=await jpegFixture(root),store=new LibraryStore(':memory:');
+  t.after(()=>store.close());
+  const ids=['Last','First','Middle'];
+  store.import(ids.map(shortcode=>({shortcode,title:'Saved',url:'https://www.instagram.com/p/'+shortcode+'/',collections:[]})));
+  const seen=[];
+  const options={store,thumbnailRoot:join(root,'thumbs'),ids,repair:true,limit:2,wait:async()=>{},browser:{postPreview:async url=>{
+    const id=url.split('/').at(-2);seen.push(id);
+    if(id==='Last')throw Error('No image');
+    return {caption:'Caption '+id,thumbnailBase64:jpeg.toString('base64')};
+  }}};
+  assert.equal((await enrichPosts(options)).done,1);
+  assert.equal((await enrichPosts(options)).done,1);
+  assert.deepEqual(seen,ids);
+  assert.equal(store.get('Middle').title,'Caption Middle');
+});

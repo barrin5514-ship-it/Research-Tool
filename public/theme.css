@@ -953,3 +953,6 @@ html[data-theme="dark"] button:disabled {
 .live-row.is-done .progress-fill { background: #3ee6b0; box-shadow: none; }
 .live-row.is-open-ended .progress-fill { opacity: .45; animation: pulseDot 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .live-mark, .live-row.is-open-ended .progress-fill { animation: none; } }
+
+/* Show the entire portrait or landscape cover in the picker. */
+.personafy-pick-row .video-thumbnail { width: 84px; height: 84px; object-fit: contain; }

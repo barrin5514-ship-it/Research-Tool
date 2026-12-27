@@ -1,6 +1,6 @@
 // Slowly fills missing captions and thumbnails from the signed-in Instagram browser.
 // One post at a time, no AI provider, and it stops on the first warning.
-import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -47,7 +47,9 @@ async function prepareJpeg(bytes, ffmpeg = 'ffmpeg') {
     const input = join(directory, 'source');
     const output = join(directory, 'thumb.jpg');
     await writeFile(input, bytes, { flag: 'wx' });
-    await run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', input, '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-q:v', '5', '-y', output]);
+    await run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', input, '-frames:v', '1', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease', '-q:v', '5', '-y', output]);
+    // Keep the previous preview when Instagram shows a black video frame.
+    if(await isDarkThumbnail(output))throw Error('The preview was too dark.');
     const jpeg = await readFile(output);
     if (jpeg.length > 128 * 1024) throw Error('The thumbnail is over the size limit.');
     return jpeg;
@@ -89,28 +91,35 @@ export async function enrichPosts({
   // so give them the first slots in the slow batch.
   const priority = (video) => (/^Instagram (?:video|post)$/i.test(String(video.title || '').trim()) ? 2 : 0)
     + (['failed', 'skipped'].includes(video.status) ? 4 : 0);
-  source.sort((a, b) => priority(b) - priority(a));
+  if(!ids)source.sort((a, b) => priority(b) - priority(a));
   const limitCount = Math.max(1, Math.min(ENRICH_LIMITS.maxPosts, limit));
   const candidates = [];
   if (repair) {
-    // Existing thumbnails are repaired first. A black JPEG is usually very small.
-    const later = [];
-    for (const video of source) {
-      let size = 0;
-      try { size = (await stat(join(thumbnailRoot, thumbnailName(video.id)))).size; } catch {}
-      (size && size >= 10_000 ? later : candidates).push(video);
-      if (candidates.length >= limitCount) break;
-    }
-    if (candidates.length < limitCount) candidates.push(...later.slice(0, limitCount - candidates.length));
+    // Honor the picker order. Repeat clicks continue through the visible list.
+    const ordered=source;
+    const cursor=store.setting('preview-next',null);
+    const start=ordered.findIndex(v=>v.id===cursor);
+    const offset=Math.max(0,start);
+    candidates.push(...ordered.slice(offset,offset+limitCount));
+    if(!candidates.length)store.setSetting('preview-next',null);
   } else {
-    for (const video of source) {
+    // A broken or private post must not take a slot in every batch forever.
+    const next=store.setting('missing-next',null);
+    const start=Math.max(0,source.findIndex(v=>v.id===next));
+    const rotated=source.slice(start).concat(source.slice(0,start));
+    for (const video of rotated) {
       if (candidates.length >= limitCount) break;
       if (await needsMetadata(store, video.id, thumbnailRoot)) candidates.push(video);
     }
   }
   let done = 0;
   let stopped = null;
-  let gone = 0;
+  let gone = 0,failed=0;
+  const order=source.map(v=>v.id);
+  const advance=(video,index)=>{
+    store.setSetting(repair?'preview-next':'missing-next',order[order.indexOf(video.id)+1]||null);
+    onProgress({done:index+1,total:candidates.length,id:video.id});
+  };
   for (let index = 0; index < candidates.length; index += 1) {
     const video = candidates[index];
     try {
@@ -119,7 +128,9 @@ export async function enrichPosts({
       const username = usernameFromMeta(meta, meta?.caption || meta?.pageTitle);
       // Prefer the real caption. If there is truly none, use the account name rather
       // than letting a visual description become the title.
-      const title = caption || (username ? 'Instagram post from @' + username : 'Instagram post');
+      const oldTitle=video.result?.title||video.title;
+      const title = caption || (username ? 'Instagram post from @' + username :
+        oldTitle && !/^Instagram (post|video)$/i.test(oldTitle) ? oldTitle : 'Instagram post '+video.id);
       let jpeg;
       if (meta.thumbnailBase64) {
         // The signed-in page gave us a screenshot, so no separate image request is needed.
@@ -131,20 +142,26 @@ export async function enrichPosts({
         jpeg = await prepareThumbnail(image.bytes);
       }
       await saveThumbnail(thumbnailRoot, video.id, jpeg);
-      store.updateVideoMetadata(video.id, { title, caption: meta.caption || caption });
+      store.updateVideoMetadata(video.id, { title, caption: meta.caption || video.result?.caption || caption });
       done += 1;
-      onProgress({ done, total: candidates.length, id: video.id });
+      advance(video,index);
     } catch (error) {
-      // A removed post is only skipped; the others can still be read.
-      if (error?.code === 'POST_UNAVAILABLE') { gone += 1; if (index < candidates.length - 1) await wait(delayMs); continue; }
+      // An unreadable post does not prove deletion. Stop on login and setup errors.
+      if (!error.safetyStop && !error.dependencyMissing && !/sign-in browser|browser.*closed|ENOENT/i.test(error.message) && (error?.code === 'POST_UNAVAILABLE' || repair || /thumbnail|preview/i.test(error.message))) {
+        // Keep existing files on failure and let later posts finish.
+        if(error.code==='POST_UNAVAILABLE'){store.setPostCheck(video.id,'review');gone++;}
+        else failed++;
+        advance(video,index);
+        if (index < candidates.length - 1) await wait(delayMs);
+        continue;
+      }
       stopped = error.safetyStop
         ? 'Instagram needs a sign-in or security check. Reconnect the browser, then try again.'
         : String(error.message || 'The caption or thumbnail could not be read.').slice(0, 180);
-      if(repair){try{const file=join(thumbnailRoot,thumbnailName(video.id));if(await isDarkThumbnail(file))await unlink(file);}catch{}}
       break;
     }
     if (index < candidates.length - 1) await wait(delayMs);
   }
-  const missing = gone ? ` ${gone} ${gone === 1 ? 'is' : 'are'} no longer on Instagram.` : '';
-  return { done, total: candidates.length, stopped, message: stopped || (done || gone ? `Updated ${done} post${done === 1 ? '' : 's'}.${missing}` : 'No posts needed captions or thumbnails.') };
+  const message=candidates.length ? 'Updated '+done+' posts. Links to verify: '+gone+'. Unreadable previews: '+failed+'.' : 'No posts needed captions or thumbnails.';
+  return {done,total:candidates.length,stopped,message:stopped||message};
 }

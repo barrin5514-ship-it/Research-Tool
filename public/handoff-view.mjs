@@ -52,5 +52,8 @@ export function olderView(older, { running = false, busy = false } = {}) {
 export function pickable(videos, { sent, waiting = [] }) {
   const ready = new Set(waiting), isReference = video => (video.collections || []).some(name => String(name).trim().toLowerCase() === 'reference');
   const open = videos.filter(video => video.url && !video.sentTo && !sent.has(video.id));
-  return [...open.filter(video => ready.has(video.id)), ...open.filter(video => !ready.has(video.id) && !isReference(video))];
+  // Put photo suggestions first among the optional posts. Sending still needs a click.
+  const optional=open.filter(video => !ready.has(video.id) && !isReference(video));
+  optional.sort((a,b)=>Number(Boolean(b.result?.extraction?.photoOnly))-Number(Boolean(a.result?.extraction?.photoOnly)));
+  return [...open.filter(video => ready.has(video.id)), ...optional];
 }

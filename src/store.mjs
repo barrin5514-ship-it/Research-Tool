@@ -11,13 +11,15 @@ export class LibraryStore {
   constructor(file) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
-    this.backupBefore(file, 'video_notes');
+    // A library may be missing either table. One backup protects both upgrades.
+    this.backupBefore(file, 'video_notes', 'post_checks');
     this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS videos (
         id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
         available_at INTEGER NOT NULL DEFAULT 0, error TEXT, result_json TEXT,
         review_status TEXT NOT NULL DEFAULT 'New', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS post_checks(id TEXT PRIMARY KEY, state TEXT NOT NULL, checked INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS memberships (
         video_id TEXT NOT NULL REFERENCES videos(id), name TEXT NOT NULL,
         PRIMARY KEY(video_id,name));
@@ -49,9 +51,10 @@ export class LibraryStore {
     this.migrateDemoDescriptions();
   }
   // Copies an existing library to the backups folder once, before a new table is added to it.
-  backupBefore(file, table) {
+  backupBefore(file, ...tables) {
     const has = name => this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-    if (file === ':memory:' || !has('videos') || has(table)) return;
+    const table=tables.find(name=>!has(name));
+    if (file === ':memory:' || !has('videos') || !table) return;
     const folder = join(dirname(file), 'backups'); mkdirSync(folder, { recursive: true });
     this.db.prepare('VACUUM INTO ?').run(join(folder, `before-${table}-${Date.now()}.sqlite`));
   }
@@ -132,6 +135,27 @@ export class LibraryStore {
   }
   // 'back' shows a sent post here again, 'hide' removes one without sending it, null forgets the choice.
   setSentChoice(id,action,at=Date.now()){const choices=this.setting('sent-choices',{});if(action)choices[id]={action,at};else if(!choices[id])return;else delete choices[id];this.setSetting('sent-choices',choices);}
+  // Trash hides the post without changing its files, results or previous queue state.
+  postChecks() {
+    return this.db.prepare(`WITH flagged AS (
+      SELECT id FROM videos WHERE error='POST_UNAVAILABLE' OR error LIKE '%no longer on Instagram%'
+      UNION SELECT code FROM reference_handoffs WHERE json_extract(record_json,'$.reason') LIKE '%no longer on Instagram%'
+        OR json_extract(record_json,'$.reason') LIKE '%Instagram redirected%'
+        OR json_extract(record_json,'$.reason') LIKE '%explicitly reported this post removed%'
+      UNION SELECT id FROM post_checks
+    )
+    SELECT f.id,coalesce(v.title,json_extract(h.record_json,'$.caption'),f.id) title,
+      coalesce(c.state,'review') state,c.checked
+      FROM flagged f LEFT JOIN videos v ON v.id=f.id LEFT JOIN post_checks c ON c.id=f.id
+      LEFT JOIN reference_handoffs h ON h.code=f.id
+      ORDER BY coalesce(c.checked,0),f.id`).all();
+  }
+  setPostCheck(id,state) {
+    this.db.prepare('INSERT OR REPLACE INTO post_checks VALUES(?,?,?)').run(id,state,Date.now());
+  }
+  restorePost(id) {
+    this.db.prepare("UPDATE post_checks SET state='restored' WHERE id=? AND state='trash'").run(id);
+  }
   list() {
     const sent=this.sentMap();
     const memberships = this.db.prepare('SELECT video_id,name FROM memberships ORDER BY name').all();
@@ -140,19 +164,19 @@ export class LibraryStore {
     // Fetch the per-video flags once instead of running two queries for every row.
     const overrides = new Set(this.db.prepare('SELECT video_id FROM research_overrides').all().map(row => row.video_id));
     const september = new Set(this.db.prepare('SELECT video_id FROM export_presence WHERE september=1 AND october=0').all().map(row => row.video_id));
-    return this.db.prepare('SELECT * FROM videos ORDER BY created_at DESC,id').all().map(row => ({
+    return this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') ORDER BY created_at DESC,id").all().map(row => ({
       ...row, title: repairText(row.title)||'Instagram video', sentTo: sent.get(row.id)||null, researchOverride: overrides.has(row.id), septemberOnly: september.has(row.id), result: row.result_json ? this.applyManual(row.id,JSON.parse(row.result_json)) : null, result_json: undefined,
       collections: grouped.get(row.id) || []
     }));
   }
   get(id) {
-    const row=this.db.prepare('SELECT * FROM videos WHERE id=?').get(id);
+    const row=this.db.prepare("SELECT * FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash')").get(id);
     return row && {...row,title:repairText(row.title)||'Instagram video',sentTo:this.sentMap().get(row.id)||null,researchOverride:Boolean(this.db.prepare('SELECT 1 FROM research_overrides WHERE video_id=?').get(row.id)),result:row.result_json?this.applyManual(row.id,JSON.parse(row.result_json)):null,result_json:undefined,
       collections:this.db.prepare('SELECT name FROM memberships WHERE video_id=? ORDER BY name').all(id).map(x=>x.name)};
   }
   claim(now = Date.now(), allowedIds = undefined) {
     return this.transaction(() => {
-      const candidates = this.db.prepare("SELECT * FROM videos WHERE status IN ('pending','retry_wait') AND available_at <= ? ORDER BY created_at,id").all(now);
+      const candidates = this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status IN ('pending','retry_wait') AND available_at <= ? ORDER BY created_at,id").all(now);
       const row = candidates.find(x => !allowedIds || allowedIds.has(x.id));
       if (!row) return undefined;
       this.db.prepare("UPDATE videos SET status='running',attempts=attempts+1,updated_at=?,error=NULL WHERE id=?").run(now, row.id);
@@ -235,7 +259,7 @@ export class LibraryStore {
       this.db.prepare('INSERT INTO events(video_id,action,detail,at) VALUES(?,?,?,?)').run(id, 'review', status, Date.now());
     });
   }
-  hasReady(ids, now = Date.now()) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND status IN ('pending','retry_wait') AND available_at<=?").get(id,now)); }
-  hasWaiting(ids) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND status='retry_wait'").get(id)); }
+  hasReady(ids, now = Date.now()) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status IN ('pending','retry_wait') AND available_at<=?").get(id,now)); }
+  hasWaiting(ids) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status='retry_wait'").get(id)); }
   close() { this.db.close(); }
 }

@@ -37,6 +37,8 @@ test('a slideshow is analyzed: every item is seen, its caption is kept, and its 
   assert.equal(out.status,'needs_analysis');assert.equal(out.result.summary,'Sorted.');assert.equal(out.result.caption,'Real caption');
   // Where the post belongs used to be thrown away here, so nothing was ever suggested for CoachLab or Personafy.
   assert.equal(out.result.destinations.coachlab.suggested,true);
+  // Mixed posts stay out of the photo-only suggestions.
+  assert.equal(out.result.extraction.photoOnly,false);
   assert.equal(out.result.extraction.slides,3);assert.ok(out.result.thumbnail);
   assert.deepEqual(x.seen.described[0].frames.map(f=>f.label),['Item 1 of 3','Item 2 of 3 (video)','Item 3 of 3']);
   assert.equal(x.seen.analyzed[0].videoNotes.backup,true);assert.equal(out.result.transcript,null);
@@ -53,8 +55,10 @@ test('a pictures-only post found by the backup download is analyzed, without ope
   const x=await setup(t);let page;
   const out=await processVideo(job(),{...x.options,fetcher:async()=>Response.json({status:'error',error:{code:'no'}}),
     acquireFallback:async({slides})=>{assert.equal(slides,true);throw Object.assign(Error('x'),{code:'SLIDESHOW',page:{caption:'c',itemList:{}}});},
-    acquirePost:async input=>{page=input.page;return x.options.acquirePost(input);}});
+    acquirePost:async input=>{page=input.page;const post=await x.options.acquirePost(input);return {...post,items:post.items.slice(0,1)};}});
   assert.equal(out.result.summary,'Sorted.');assert.ok(page.itemList);
+  // This complete single photo can be suggested for review.
+  assert.equal(out.result.extraction.photoOnly,true);
 });
 
 test('Gemini at its limit no longer stops the batch: the backup watches, and DeepSeek still gets a description',async t=>{

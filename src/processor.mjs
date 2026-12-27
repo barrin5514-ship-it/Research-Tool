@@ -1,4 +1,4 @@
-import {saveThumbnail} from './thumbnails.mjs';
+import {saveThumbnail,readThumbnail,thumbnailName} from './thumbnails.mjs';
 import {captionText,usernameFromMeta} from './post-enrichment.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -488,6 +488,8 @@ export async function processVideo(job, {
         } finally { pace.after(); }
         const saved = await saveSlides({ folder: attempt, items: post.items, ffmpeg: (args) => command(ffmpeg, args, attemptSignal) });
         if (!saved.slides.length) fail('SLIDESHOW_FAILED', post.reason || 'None of the pictures in this post could be downloaded.');
+        // A partial download could be missing a video, so only suggest complete photo sets.
+        result.extraction.photoOnly = !post.reason && !saved.problems.length && saved.slides.every(item => item.kind === 'image');
         slides = saved.slides;
         result.extraction.mode = 'slideshow';
         if (post.reason) result.extraction.warnings.push(post.reason);
@@ -532,6 +534,17 @@ export async function processVideo(job, {
         try{
           // When the download already read the page, it is not opened a second time.
           let metadata=downloaded.page;
+          // A saved caption and cover avoid another Instagram visit and its waiting period.
+          if(!metadata && job.result?.caption && thumbnailRoot){
+            try{
+              const cover=await readThumbnail(thumbnailRoot,thumbnailName(job.id));
+              if(cover.length>2 && cover[0]===255 && cover[1]===216){
+                metadata={caption:job.result.caption};
+                coverSaved=true;
+                result.thumbnail='/api/thumbnails/'+thumbnailName(job.id);
+              }
+            }catch{/* A missing file needs the usual page read. */}
+          }
           if(!metadata){await rest();try{metadata=await timed('pageRead',()=>readMetadata(job.url ?? job.sourceUrl));}finally{pace.after();}}
           usePage(captionText(metadata?.caption||''),usernameFromMeta(metadata,metadata?.caption||''));
           if(metadata?.thumbnailBase64 && thumbnailRoot){
@@ -603,11 +616,13 @@ export async function processVideo(job, {
     frames.push(...await sampleFrames(input, duration, MAX_FRAMES, 'frame'));
     }
     // Takes pictures spread evenly through a video.
-    async function sampleFrames(source, length, most, prefix) {
+    async function sampleFrames(source, length, most, prefix, fillGaps = false) {
     const taken = [];
     const frameCount = Math.min(most, Math.max(1, Math.ceil(length)));
     for (let index = 0; index < frameCount; index += 1) {
-      const timeSeconds = Number(((index + 0.5) * length / frameCount).toFixed(3));
+      // Extra pictures land between the first six samples.
+      const fraction = fillGaps ? Math.round((index+1)*MAX_FRAMES/(frameCount+1))/MAX_FRAMES : (index+0.5)/frameCount;
+      const timeSeconds = Number((fraction * length).toFixed(3));
       const framePath = path.join(attempt, `${prefix}-${index + 1}.jpg`);
       await command(ffmpeg, [
         '-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm',
@@ -700,7 +715,13 @@ export async function processVideo(job, {
     if (describeVideo && !videoNotes) {
       try {
         videoNotes = await timed('backup', async () => {
-          const pictures = spread(slides ? frames : await sampleFrames(input, duration, LOCAL_VIDEO_FRAMES, 'backup'), LOCAL_VIDEO_FRAMES);
+          // Reuse OCR frames and fill gaps to avoid decoding six pictures twice.
+          const pictures = slides ? spread(frames, LOCAL_VIDEO_FRAMES) : [...frames];
+          const extra = Math.min(LOCAL_VIDEO_FRAMES, Math.ceil(duration)) - frames.length;
+          if (!slides && extra > 0) {
+            pictures.push(...await sampleFrames(input, duration, extra, 'backup', true));
+            pictures.sort((a,b) => a.timeSeconds - b.timeSeconds);
+          }
           return describeVideo({ job, transcript: result.transcript, ocr: result.ocr, signal: attemptSignal, frames: slides ? await smaller(pictures) : pictures });
         });
       } catch (error) {
@@ -742,6 +763,8 @@ export async function processVideo(job, {
       return { status: 'failed', result };
     }
     interruption(attemptSignal);
+    // The media smoke test checks decoding only and deliberately supplies no research.
+    if (fixturePath && analyzed?.summary === null) return { status: 'needs_analysis', result };
     if (!analyzed || typeof analyzed.summary !== 'string' || !analyzed.summary.trim()) {
       result.analysisFailure='The analysis returned no usable summary. Your transcript and on-screen text were saved.';
       return { status: 'failed', result };
@@ -750,7 +773,7 @@ export async function processVideo(job, {
     for (const field of ['summary', 'transcript', 'title']) {
       if (typeof analyzed[field] === 'string') result[field] = analyzed[field].slice(0, 40_000);
     }
-    if (metadataRead) result.title = pageCaption || (pageUsername ? 'Instagram post from @' + pageUsername : 'Instagram post');
+    if (metadataRead) result.title = pageCaption || (pageUsername ? 'Instagram post from @' + pageUsername : result.title || 'Instagram post '+job.id);
     for (const field of ['visualFindings', 'claims', 'recommendations']) {
       if (Array.isArray(analyzed[field])) result[field] = analyzed[field].slice(0, 100);
     }

@@ -103,7 +103,9 @@ test('one removed post does not stop the captions of the others, and gets no mad
     browser: { postPreview: async url => { if (url.includes('Gone01')) throw GONE; return { caption: 'Hello', thumbnailBase64: bytes.toString('base64') }; } } });
   assert.equal(result.done, 1);
   assert.equal(result.stopped, null);
-  assert.match(result.message, /1 is no longer on Instagram/);
+  // One failed lookup is only a reason to check again.
+  assert.match(result.message, /Links to verify: 1/);
+  assert.equal(store.postChecks()[0].state,'review');
   assert.equal(store.get('Gone01').title, 'Instagram post');
   assert.equal(store.get('Here01').title, 'Hello');
 });

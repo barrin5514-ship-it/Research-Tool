@@ -8,8 +8,8 @@
 export const POST_ANSWER = 'xdt_api__v1__media__shortcode__web_info';
 const MAX_ITEMS = 20;
 
-// Only Instagram's own media servers are accepted as a place to get a file from.
-function onInstagramMediaServer(address) {
+// Downloads and cover previews share the same list of allowed Instagram media servers.
+export function onInstagramMediaServer(address) {
   try {
     const url = new URL(address);
     return url.protocol === 'https:' && !url.username && !url.password && !url.port

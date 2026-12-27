@@ -228,3 +228,11 @@ test('the key has a place in .env, .env is ignored by Git, and the server reads 
   assert.match(await read('.gitignore'),/^\.env$/m);assert.match(await read('.env.example'),/^GEMINI_API_KEY=\r?$/m);assert.match(await read('.env.example'),/^GEMINI_MODEL=gemini-3\.8-flash\r?$/m);
   assert.doesNotMatch(await read('src/server.mjs'),/process\.env\.GEMINI_API_KEY\s*=/);
 });
+
+// A broken response must not skip a healthy model or cause a second upload.
+test('invalid Gemini notes fall through on the same upload',async t=>{
+  const client=fakeClient({answers:['bad json',{},NOTES]});
+  const notes=await analyzeVideo({client,file:await clip(t),model:'first',moreModels:['second','third'],pollMs:1});
+  assert.equal(notes.summary,NOTES.summary);
+  assert.deepEqual(client.calls,['upload','get','analyze','analyze','analyze','delete']);
+});

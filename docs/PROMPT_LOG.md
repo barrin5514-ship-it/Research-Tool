@@ -1777,3 +1777,13 @@ All tests passed (FULL_TEST_OUTPUT_20261226_SENDING.txt).
 Limits: bringing a post back does not remove the copy in CoachLab or Personafy. Three Personafy posts are gone from Instagram and can only be hidden.
 
 Follow-up the same day: the other 22 fight posts were analyzed. One complete DeepSeek answer was thrown away because a few stray characters came after it; the complete part is used now, everywhere DeepSeek answers are read. All 515 tests passed.
+
+## 2026-12-27 — Thumbnail repair, video fallback and reversible Trash
+
+Bolo approved the plan to check flagged Instagram links, restore removed posts and suggest complete photo sets for Personafy review. No automatic photo sends were added.
+
+Repair now follows the selection or the displayed list in groups of 20. It reads the original cover when available, keeps existing previews after failures and refreshes replaced pictures. Six missing previews were saved in live checks. 1,114 were still missing. Four flagged links were checked with the Research Agent profile. None gave enough evidence for Trash. A redirect alone stays under review.
+
+The running dashboard was in local mode with Gemini unavailable. Restarted the idle server with the standard project launcher and verified DeepSeek and Gemini readiness. The offline shortcut still disables Gemini. Invalid Gemini answers now try the next model on the same upload. Qwen reused existing frame extraction in the backup path. The real local model described a synthetic picture correctly in 14.2 seconds. No paid analysis or live Google test was run. No end-to-end 100x improvement was measured.
+
+All 521 tests and four media smoke cases passed. Complete output is in FULL_TEST_OUTPUT_20261227_REPAIR.txt.

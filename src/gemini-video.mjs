@@ -78,7 +78,7 @@ export function normalizeVideoNotes(raw){
 
 export async function fileHash(file){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 // Which problems belong to one model only, so the next model may still work.
-const NEXT_MODEL=new Set(['GEMINI_UNAVAILABLE','GEMINI_BUSY','GEMINI_DAILY_LIMIT','GEMINI_NOT_FREE','GEMINI_MODEL']);
+const NEXT_MODEL=new Set(['GEMINI_BAD_ANSWER','GEMINI_UNAVAILABLE','GEMINI_BUSY','GEMINI_DAILY_LIMIT','GEMINI_NOT_FREE','GEMINI_MODEL']);
 // Google's free day starts again at midnight in California.
 export function nextFreeDay(now=Date.now()){
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour12:false,hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(now).map(p=>[p.type,Number(p.value)]));
@@ -110,12 +110,20 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
       input:[...input,{type:'text',text:items?SLIDES_PROMPT:PROMPT}],
       response_format:{type:'text',mime_type:'application/json',schema:VIDEO_NOTES_SCHEMA}
     },{retries:{strategy:'none'},maxRetries:0,fetch_options:{signal:AbortSignal.any([signal||new AbortController().signal,AbortSignal.timeout(limitMs)])}});
-    let answer;
+    // Check the notes before marking a model successful.
     const models=[model,fallbackModel,...moreModels].filter(Boolean);let limit;
     for(const [index,name] of models.entries()){
       const next=models[index+1];
       // The same uploaded copy is used for every model, so the video is not sent again.
-      try{answer=await ask(name,next?90000:180000);onModel(name);break;}
+      try{
+        const answer=await ask(name,next?90000:180000);
+        let raw;
+        try{raw=JSON.parse(answer.output_text);}
+        catch{throw new GeminiError('GEMINI_BAD_ANSWER','Gemini returned unreadable notes.');}
+        const notes=normalizeVideoNotes(raw);
+        onModel(name);
+        return notes;
+      }
       catch(error){
         // A problem of one model only moves on to the next. A bad key or a refused video does not.
         const problem=geminiProblem(error);
@@ -125,8 +133,7 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
         onWarning(`${name}: ${problem.message} ${next} is used instead.`);
       }
     }
-    let raw;try{raw=JSON.parse(answer.output_text);}catch{throw new GeminiError('GEMINI_BAD_ANSWER','Gemini returned an answer that could not be used.');}
-    return normalizeVideoNotes(raw);
+    throw new GeminiError('GEMINI_MODEL','No video model was selected.');
   }finally{
     // Runs after success, failure and cancel. Google also removes uploads by itself after 48 hours.
     for(const uploaded of uploads)if(uploaded?.name)await client.files.delete({name:uploaded.name,config:{abortSignal:AbortSignal.timeout(20000)}}).catch(()=>onWarning('The copy uploaded to Google could not be deleted. Google removes it within 48 hours.'));

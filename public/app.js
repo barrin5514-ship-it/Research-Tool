@@ -172,16 +172,37 @@ $('send-coachlab-suggestions').onclick=()=>sendDestination('coachlab');
 $('research-personafy-send').onclick=()=>sendResearchTo('personafy');
 $('research-coachlab-send').onclick=()=>sendResearchTo('coachlab');
 $('personafy-select-all').onchange=()=>{personafyMessage='';const checked=$('personafy-select-all').checked;for(const box of document.querySelectorAll('#personafy-pick-list input[data-video-id]')){box.checked=checked;if(checked)personafySelected.add(box.dataset.videoId);else personafySelected.delete(box.dataset.videoId);}syncPersonafySelectAll();};
-$('personafy-refresh-preview').onclick=()=>action('/api/posts/enrich',{repair:true}).then(result=>message(result.message)).catch(error=>message(error.message));
+// Limit repairs to the selected posts or the list the user can actually see.
+$('verify-posts').onclick=()=>action('/api/posts/verify').then(r=>message(r.message)).catch(e=>message(e.message));
+$('personafy-refresh-preview').onclick=()=>action('/api/posts/enrich',{repair:true,ids:[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')].filter(box=>!personafySelected.size||box.checked).map(box=>box.dataset.videoId)}).then(result=>message(result.message)).catch(error=>message(error.message));
 $('personafy-load-meta').onclick=()=>action('/api/posts/enrich',{missing:true}).then(result=>message(result.message)).catch(error=>{message(error.message);$('personafy-meta-status').textContent=error.message;});
 $('personafy-send-selected').onclick=async()=>{const ids=[...personafySelected];if(!ids.length){personafyMessage='Choose at least one post first.';syncPersonafySelectAll();message(personafyMessage);return;}$('personafy-send-status').textContent='Sending to Personafy…';const turn=firstTurn(ids);try{personafyMessage=await sendPosts('personafy',turn.now)+turn.note;for(const id of turn.now)personafySelected.delete(id);message(personafyMessage);}catch(error){personafyMessage=error.message;message(personafyMessage);}personafyPickFingerprint='';render();};
+// Only confirmed removals get a Restore button. Uncertain links stay in the library.
+function renderPostChecks(){
+ const checks=state.postChecks||[];
+ $('trash-heading').textContent='Instagram checks · '+checks.filter(x=>x.state==='review').length+' to review · Trash ('+checks.filter(x=>x.state==='trash').length+')';
+ $('post-checks').replaceChildren(...checks.map(row=>{
+   const item=el('p'),link=el('a',row.title+' · '+row.id);
+   link.href='https://www.instagram.com/p/'+encodeURIComponent(row.id)+'/';
+   link.target='_blank';link.rel='noopener noreferrer';
+   item.append(link,' — '+row.state+' ');
+   if(row.state==='trash'){
+     personafySelected.delete(row.id);
+     const restore=el('button','Restore');
+     restore.onclick=()=>action('/api/posts/restore',{id:row.id}).then(r=>message(r.message)).catch(e=>message(e.message));
+     item.append(restore);
+   }
+   return item;
+ }));
+}
 function renderPersonafyPicker(doneCodes){
+ renderPostChecks();
  const videos=pickable(state.videos,{sent:doneCodes,/* Older references have their own button, so they fill at most half of this list. */waiting:(state.referenceHandoff?.waiting||[]).slice(0,30)}).slice(0,60);
- const fingerprint=JSON.stringify(videos.map(video=>[video.id,video.title,video.thumbnailUrl]));
- if(fingerprint!==personafyPickFingerprint){personafyPickFingerprint=fingerprint;$('personafy-pick-list').replaceChildren(...videos.map(video=>{const wrap=el('div',undefined,'personafy-pick-wrap');const label=el('label',undefined,'personafy-pick-row');const box=document.createElement('input');box.type='checkbox';box.dataset.videoId=video.id;box.checked=personafySelected.has(video.id);box.onchange=()=>{personafyMessage='';if(box.checked)personafySelected.add(video.id);else personafySelected.delete(video.id);syncPersonafySelectAll();};label.append(box,thumbnailNode(document,video.thumbnailUrl),el('span',(video.result?.title||video.title||'Saved post').slice(0,90)));const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';wrap.append(label,open);return wrap;}));if(!videos.length)$('personafy-pick-list').append(el('p','No other posts are available.','small'));}
+ const fingerprint=JSON.stringify(videos.map(video=>[video.id,video.title,video.thumbnailUrl,video.updated_at,video.result?.extraction?.photoOnly]));
+ if(fingerprint!==personafyPickFingerprint){personafyPickFingerprint=fingerprint;$('personafy-pick-list').replaceChildren(...videos.map(video=>{const wrap=el('div',undefined,'personafy-pick-wrap');const label=el('label',undefined,'personafy-pick-row');const box=document.createElement('input');box.type='checkbox';box.dataset.videoId=video.id;box.checked=personafySelected.has(video.id);box.onchange=()=>{personafyMessage='';if(box.checked)personafySelected.add(video.id);else personafySelected.delete(video.id);syncPersonafySelectAll();};label.append(box,thumbnailNode(document,video.thumbnailUrl),el('span',(video.result?.extraction?.photoOnly?'Photo-only · Suggested for Personafy — ':'')+(previewTitle(video)||'Saved post').slice(0,90)));const open=el('a','Open on Instagram','personafy-open');open.href=video.url;open.target='_blank';open.rel='noopener noreferrer';wrap.append(label,open);return wrap;}));if(!videos.length)$('personafy-pick-list').append(el('p','No other posts are available.','small'));}
  syncPersonafySelectAll();
 }
-function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')];const all=$('personafy-select-all');all.checked=boxes.length>0&&boxes.every(box=>box.checked);all.disabled=!boxes.length;for(const box of boxes)box.checked=personafySelected.has(box.dataset.videoId);$('personafy-send-status').textContent=personafyMessage||((personafySelected.size?personafySelected.size+' selected.':'Pick posts, then send.'));const enrichment=state.enrichment||{};$('personafy-load-meta').disabled=Boolean(enrichment.running);$('personafy-meta-status').textContent=enrichment.running?'Loading '+(enrichment.done||0)+' of '+(enrichment.total||'…')+' — this is slow on purpose.':(enrichment.stopped||enrichment.message||'');}
+function syncPersonafySelectAll(){const boxes=[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')];const all=$('personafy-select-all');all.checked=boxes.length>0&&boxes.every(box=>box.checked);all.disabled=!boxes.length;for(const box of boxes)box.checked=personafySelected.has(box.dataset.videoId);$('personafy-send-status').textContent=personafyMessage||((personafySelected.size?personafySelected.size+' selected.':'Pick posts, then send.'));const enrichment=state.enrichment||{};$('verify-posts').disabled=$('personafy-refresh-preview').disabled=$('personafy-load-meta').disabled=Boolean(enrichment.running);$('personafy-meta-status').textContent=enrichment.running?'Loading '+(enrichment.done||0)+' of '+(enrichment.total||'…')+'…':(enrichment.stopped||enrichment.message||'');}
 // One list for every hand-off. Each row shows its status word, the reason, and when it was last tried.
 function renderReferenceHandoff(value){
  if(!value)return;
