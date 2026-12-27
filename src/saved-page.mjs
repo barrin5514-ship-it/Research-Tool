@@ -36,7 +36,11 @@ export async function readSavedPage({browserPath,profile,known,active,startBrows
     const code=new URL(postUrl).pathname.split('/').filter(Boolean).pop();
     // The page can add the list a few seconds after the rest, so look a few more times before giving up (25 Dec 2026).
     // Slow posts need time for their own media list. Skip extra waits when a preview is ready.
-    const looks=captureThumbnail===true && (metadata.thumbnailUrl||metadata.hasVideo)?1:6;
+    // Still check for the exact media once on an explicit error page. Empty or slow
+    // pages without that notice get all six chances to finish loading.
+    const unavailable=!warning.article&&!metadata.thumbnailUrl&&!metadata.hasVideo&&
+      missingPreviewReason(warning).startsWith('Instagram');
+    const looks=unavailable||(captureThumbnail===true && (metadata.thumbnailUrl||metadata.hasVideo))?1:6;
     for(let look=0;look<looks&&!metadata.itemList;look++){
       if(look)await wait(2000);
       metadata.itemList=postItemList(await evalPage(`Array.from(document.querySelectorAll('script[type="application/json"]')).map(s=>s.textContent||'').filter(t=>t.includes('${POST_ANSWER}')&&t.includes(${JSON.stringify(code)})).slice(0,6)`),code);

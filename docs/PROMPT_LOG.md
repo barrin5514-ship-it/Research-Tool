@@ -1809,3 +1809,15 @@ Two redirected links and three other missing posts showed an unavailable page, w
 Bolo approved one 10-post test after seeing the $0.105348 estimate and $0.22 retry allowance with free-tier Gemini. A separate copy of the library was used to avoid cross-project sends. Six posts reached DeepSeek via alternate Gemini models and four failed at Instagram. The run took 523 seconds and estimated DeepSeek spend was $0.006616032. A separate local replay with a simulated Gemini limit passed real photo evidence to Qwen and returned usable notes. See TEN_POST_BENCHMARK_20261227.md for per-post results and limitations.
 
 All 532 tests and four media checks passed. Complete output is in FULL_TEST_OUTPUT_20261227_HANDOFF_AND_BATCH.txt. DeepSeek remains the saved research provider.
+
+## 27 December 2026 — Prepare media and verify pending links
+
+Bolo asked for analysis under ten seconds without sacrificing quality, continued cover repair and verification of 21 flagged posts. Bolo approved the prepared-batch BMAD plan. The dashboard can now prepare the next waiting selection without making AI requests. It labels ready and unavailable files, keeps the posts pending, and separates preparation and analysis time. Start batch still asks for approval. Preparation can make a cover from the actual media. A page with a clear unavailable notice and no visible media gets one exact item lookup, saving five extra two-second waits. Otherwise the normal slow-loading checks remain.
+
+The queue lets the next vision pass overlap one DeepSeek summary. Paid summaries remain serial. Carousel files upload and clean up in groups of up to three, preserving order and the existing model inputs. Stop, access checks, download spacing and approval limits remain in place.
+
+The six successful posts in the earlier benchmark accounted for 163.565 seconds of recorded preparation, vision, OCR, speech and summary time after download. Replaying these step durations with timers through the updated queue took 144.218 seconds, with five overlaps. This simulation excludes acquisition and cannot measure changes in Google transfer time. Two saved photo sets with exact matching notes reached a simulated summary receiver locally in 52 and 29 milliseconds. Neither test establishes sub-ten-second first-time analysis. No new paid requests were initiated for these checks.
+
+All 537 tests and four media checks passed. See FULL_TEST_OUTPUT_20261227_PREPARED_BATCH_AND_REVIEW.txt. The saved provider remains DeepSeek.
+
+All 21 requested signed-in checks finished, plus one newly flagged link from a separate dashboard run. None provided usable media or two explicit removal notices. All 22 stayed in Review. Local reference and test covers supplied no new exact matches. Two smaller Saved grids showed 288 and 35 distinct links respectively, with no additional covers. Instagram did not show the third collection by its saved name. All 277 cover gaps remain. The restarted dashboard served both the new preparation button and backend state.

@@ -236,3 +236,30 @@ test('invalid Gemini notes fall through on the same upload',async t=>{
   assert.equal(notes.summary,NOTES.summary);
   assert.deepEqual(client.calls,['upload','get','analyze','analyze','analyze','delete']);
 });
+
+// A slower first slide must not move to the end. Even a late upload needs deletion.
+test('carousel transfers are bounded, ordered and cleaned on partial failure',async()=>{
+  for(const fail of [false,true]){
+    const client=fakeClient(),deleted=[];
+    let active=0,peak=0;
+    client.files.upload=async({file})=>{
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setTimeout(resolve,file==='1'?20:1));
+      active--;
+      if(fail&&file==='2')throw Error('upload failed');
+      return {state:'ACTIVE',uri:file,name:file};
+    };
+    client.files.delete=async({name})=>deleted.push(name);
+    const run=analyzeVideo({client,model:'test',items:['1','2','3','4'].map(path=>({path,kind:'image'}))});
+    if(fail){
+      await assert.rejects(run,/upload failed/);
+      assert.deepEqual(deleted.sort(),['1','3']);
+      assert.deepEqual(client.calls,[]);
+    }else{
+      await run;
+      assert.deepEqual(fakeClient.last.body.input.slice(0,-1).map(item=>item.uri),['1','2','3','4']);
+      assert.deepEqual(deleted.sort(),['1','2','3','4']);
+    }
+    assert.equal(peak,3);
+  }
+});

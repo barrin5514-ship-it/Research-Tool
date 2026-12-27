@@ -81,3 +81,20 @@ test('a running post cannot be manually trashed',t=>{
   assert.throws(()=>store.trashHandoffs(['Check01']),/list changed/);
   assert.equal(store.get('Check01').status,'running');
 });
+
+// Skip the five extra sleeps only on a clear error screen. It is still inconclusive.
+test('an unavailable page is checked once and a slow page gets all retries',async()=>{
+  const {readSavedPage}=await import('../src/saved-page.mjs');
+  for(const text of ["Sorry, this page isn't available.",'']){
+    let looks=0;
+    const cdp={on:()=>()=>{},send:async(method,params)=>{
+      if(method!=='Runtime.evaluate')return {};
+      const value=params.expression.includes('application/json')?(looks++,[]):{path:'/p/Test01/',article:false,text};
+      return {result:{value}};
+    }};
+    const page=readSavedPage({postUrl:'https://www.instagram.com/p/Test01/',wait:async()=>{},startBrowser:async()=>({cdp,stop:async()=>{}})});
+    if(text)await assert.rejects(page,error=>error.code==='POST_UNAVAILABLE'&&!error.removalNotice);
+    else await page;
+    assert.equal(looks,text?1:6);
+  }
+});

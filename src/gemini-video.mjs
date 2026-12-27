@@ -87,9 +87,23 @@ export function nextFreeDay(now=Date.now()){
 // Screen recordings can be WebM inside a file called .mp4, so the first bytes decide.
 async function videoType(file){const handle=await open(file,'r');try{return (await handle.read(Buffer.alloc(4),0,4,0)).buffer.toString('hex')==='1a45dfa3'?'video/webm':'video/mp4';}finally{await handle.close();}}
 
+// Work on up to three files from the same post at once. Wait for every started
+// upload before cleanup, even when another file failed or the user pressed Stop.
+async function inGroups(files,work){
+  const results=[];
+  for(let i=0;i<files.length;i+=3){
+    const group=await Promise.allSettled(files.slice(i,i+3).map(work));
+    const failed=group.find(row=>row.status==='rejected');
+    if(failed)throw failed.reason;
+    // Promise results follow the original slide order, even on a slow connection.
+    results.push(...group.map(row=>row.value));
+  }
+  return results;
+}
+
 /** One post: upload its video (or every picture and video of a slideshow), wait until Google has prepared it, analyze, then always delete the uploaded copies. */
 export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],file,items,signal,pollMs=3000,readyMs=180000,onWarning=()=>{},onModel=()=>{},onProblem=()=>{}}){
-  const uploads=[],input=[];
+  const uploads=[];
   // A neutral name: the post code and the file path stay on this computer.
   const send=async(path,kind)=>{
     const mimeType=kind==='image'?'image/jpeg':await videoType(path);
@@ -101,10 +115,13 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
       await sleep(pollMs,undefined,{signal});
       info=await client.files.get({name:uploaded.name,config:{abortSignal:signal}});
     }
-    input.push({type:kind,uri:info.uri||uploaded.uri,mime_type:mimeType});
+    return {type:kind,uri:info.uri||uploaded.uri,mime_type:mimeType};
   };
   try{
-    for(const item of items||[{path:file,kind:'video'}])await send(item.path,item.kind);
+    const input=await inGroups(items||[{path:file,kind:'video'}],async item=>{
+      signal?.throwIfAborted();
+      return send(item.path,item.kind);
+    });
     // store:false asks Google not to keep this request for later retrieval. The SDK's own hidden retries are off: tries are counted below.
     const ask=(name,limitMs)=>client.interactions.create({model:name,store:false,
       input:[...input,{type:'text',text:items?SLIDES_PROMPT:PROMPT}],
@@ -136,7 +153,8 @@ export async function analyzeVideo({client,model,fallbackModel='',moreModels=[],
     throw new GeminiError('GEMINI_MODEL','No video model was selected.');
   }finally{
     // Runs after success, failure and cancel. Google also removes uploads by itself after 48 hours.
-    for(const uploaded of uploads)if(uploaded?.name)await client.files.delete({name:uploaded.name,config:{abortSignal:AbortSignal.timeout(20000)}}).catch(()=>onWarning('The copy uploaded to Google could not be deleted. Google removes it within 48 hours.'));
+    await inGroups(uploads,async uploaded=>{if(uploaded?.name)await client.files.delete({name:uploaded.name,config:{abortSignal:AbortSignal.timeout(20000)}}).catch(()=>onWarning('The copy uploaded to Google could not be deleted. Google removes it within 48 hours.'));
+    });
   }
 }
 

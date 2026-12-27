@@ -317,7 +317,7 @@ async function refresh(force=true){
   const wasSending=state?.referenceHandoff?.running,wasAnalyzing=state?.queue?.running||state?.queue?.active>0,before=state?.videos;
   state=JSON.parse(snapshot);
   for(const video of justSent(before,state.videos))announceDone('sent-'+video.id,sentLabel(video),video.result?.title||video.title||video.id);
-  if(wasAnalyzing&&!state.queue.running&&!state.queue.active)announceDone('batch-done','Analysis finished',(state.queue.done||0)+' of '+(state.queue.batchSize||0)+' posts done');
+  if(wasAnalyzing&&!state.queue.prepareOnly&&!state.queue.running&&!state.queue.active)announceDone('batch-done','Analysis finished',(state.queue.done||0)+' of '+(state.queue.batchSize||0)+' posts done');
   // When a Personafy send ends, every "Sending…" line is replaced by how it went.
   if(wasSending&&!state.referenceHandoff?.running){
     const result=state.referenceHandoff.message,old=text=>/^(Sending|Added|\d+ posts? will go)/.test(text||'')?result:text;
@@ -393,20 +393,31 @@ function render(){
   $('batch-preview').replaceChildren(...preview.map((video,index)=>{const row=el('li');if(local&&goesToDeepSeek(index))row.append(el('strong','DeepSeek · paid '));
   // Grid covers are ready before analysis. Pair them with the same title as the waiting list.
   if(video.thumbnailUrl)row.append(thumbnailNode(document,video.thumbnailUrl));
+  // Mark only the exact posts that completed the preparation pass.
+  if(q.prepareOnly&&q.preparedIds?.includes(video.id))row.append(el('strong','Media ready · '));
+  if(q.prepareOnly&&q.unpreparedIds?.includes(video.id))row.append(el('strong','Media unavailable · '));
   row.dataset.videoId=video.id;row.classList.toggle('just-added-link',highlightedLinks.has(video.id));row.append(postTitleLink(video,previewTitle(video)),el('span',video.collections.join(' · ')||'Unassigned','small'));const source=el('a','Original post');source.href=video.url;source.target='_blank';source.rel='noopener noreferrer';row.append(source);return row;}));
   $('batch-preview').scrollTop=previewScroll;
   $('batch-preview-count').textContent=preview.length+' posts in the next batch'+(q.running||q.active?' — updates as the current run finishes.':'.');
   if(!preview.length)$('batch-preview').append(el('li','No posts are ready in these collections.'));
 
-  const batch=state.batch,posts=batch?.posts||[],batchIds=new Set(posts.map(p=>p.id));const batchState=q.running?'Working':q.active?'Finishing current post':'Ready';
+  const batch=state.batch,posts=q.prepareOnly?[]:batch?.posts||[],batchIds=new Set(posts.map(p=>p.id));const batchState=q.running?'Working':q.active?'Finishing current post':'Ready';
   const costText=batch?.unknownUsage?'cost not known yet':batch?.costUSD>0&&batch.costUSD<0.001?'less than $0.001':'about $'+(batch?.costUSD||0).toFixed(3);
 
   const progress=`${batchState} · ${batch?.done??q.done??0} of ${batch?.total??q.batchSize??0} done · ${costText}`;
-  $('batch-progress').textContent=progress+(q.running?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':'');
+  // Preparation time stays separate so it cannot make analysis look artificially fast.
+  const seconds=ms=>(ms/1000).toFixed(1)+' s';
+  const previous=q.lastPreparation;
+  const prepTime=previous?' · Last preparation '+previous.ready+'/'+previous.total+' ready in '+seconds(previous.elapsedMs):'';
+  $('prepare-media').disabled=batchPending||q.running||q.active>0||!preview.length||state.enrichment?.running||state.savedSync?.running||state.referenceHandoff?.running||state.rechecks?.running||state.combining?.running||state.applying?.running;
+  $('prepare-media').hidden=state.researchProvider!=='deepseek';
+  $('batch-progress').textContent=q.prepareOnly?
+    (q.running?'Preparing media':q.active?'Finishing download':'Preparation ended')+' · '+q.readyCount+' of '+q.batchSize+' ready · '+seconds(q.elapsedMs)+' · No AI calls':
+    progress+prepTime+(q.elapsedMs?' · Batch time '+seconds(q.elapsedMs):'')+(q.running?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':'');
   $('batch-posts').replaceChildren(...posts.map(post=>{const video=state.videos.find(v=>v.id===post.id),outcome=lastRunOutcome(video,{active:batch?.active||q.running||q.active>0,label:post.label,reason:post.reason,projects:state.projects||[]}),row=el('li',undefined,'last-run-row');row.append(video?postTitleLink(video,post.title.length>140?post.title.slice(0,137)+'…':post.title):el('strong',post.title),el('span',post.collections.join(' · ')||'Unassigned','small'));const status=el('div',undefined,'last-run-outcome');status.append(el('strong',video?.result?.reused&&outcome.status==='Done'?'Done · reused':outcome.status));if(outcome.href){const link=el('a','View result');link.href=outcome.href;link.onclick=()=>{resultFilter='all';$('research-filter').value='all';visibleLimit=state.videos.length;render();requestAnimationFrame(()=>document.getElementById(outcome.href.slice(1))?.scrollIntoView({block:'start'}));};status.append(link);}row.append(status);if(outcome.reason)row.append(el('p',outcome.reason,'small'));
    // How long each step took for this post.
    const times=stepTimes(post.timings,{provider:video?.result?.provenance?.provider});if(times)row.append(el('p','Time per step: '+times,'small step-times'));return row;}));
-  if(!posts.length)$('batch-posts').append(el('li','Choose a collection and start a batch to see its posts.','small'));
+  if(!posts.length)$('batch-posts').append(el('li',q.prepareOnly?'Check the next batch preview for prepared media.':'Choose a collection and start a batch to see its posts.','small'));
   $('pause').disabled=!q.running&&!q.active&&!state.rechecks?.running;
   const money=spendingCards(state.spending,state.balance);
   $('spending-tracker').textContent=money.spent;$('spending-tiny').hidden=!money.tiny;
@@ -500,6 +511,20 @@ $('batch-size').onchange=()=>render();
 for(const id of ['failed-only','force-analysis','resort-finished','analysis-engine'])$(id).onchange=()=>render();
 $('batch-collection').onchange=()=>{const picker=$('batch-collection');const values=[...picker.selectedOptions].map(o=>o.value),previous=JSON.parse(picker.dataset.previous||'[]');if(values.includes('All')&&!previous.includes('All'))for(const option of picker.options)option.selected=option.value==='All';else if(values.length>1)for(const option of picker.options)if(option.value==='All')option.selected=false;render();};
 // Keep progress, cancellation and errors beside Start, even on long library pages.
+// This button can only fetch files. Start batch still shows the model cost for approval.
+$('prepare-media').onclick=async()=>{
+  if(batchPending||!state)return;
+  const body={size:Number($('batch-size').value),collection:[...$('batch-collection').selectedOptions].map(o=>o.value)};
+  if(!confirm('Download media for the next waiting posts and keep it locally until analysis? No AI calls. Use Start batch separately to approve analysis.'))return;
+  batchPending=true;
+  $('prepare-media').disabled=$('start').disabled=true;
+  const feedback=$('batch-feedback');
+  try{
+    await action('/api/batch/prepare',body,false);
+    feedback.textContent='Preparation leaves posts waiting for Start batch.';
+  }catch(error){feedback.textContent=error.message;}
+  finally{batchPending=false;await refresh();}
+};
 $('start').onclick=async()=>{
   if(batchPending||!state)return;
   const feedback=$('batch-feedback');

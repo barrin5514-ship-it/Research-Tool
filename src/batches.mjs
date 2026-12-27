@@ -53,6 +53,15 @@ export class BatchController{
 
  // Local analysis uses the same queue without authorizing any paid requests.
  constructor({store,queue,dataRoot,apiKey,gemini=null,backup=null,local=false,onUsage=async()=>{},fetcher=fetch}){Object.assign(this,{store,queue,dataRoot,apiKey,gemini,backup,local,onUsage,fetcher});this.current=null;this.pendingWrite=Promise.resolve();queue.onIdle=()=>this.end();}
+ // Download only the waiting selection. This cannot create a budget or allow model calls.
+ prepareMedia({size=10,collection='All'}={}){
+   if(this.starting||this.queue.running||this.queue.active.size||this.current?.budget.active)throw Error('Wait for the current batch to finish.');
+   if(![3,5,10,25].includes(size))throw Error('Choose 3, 5, 10 or 25 posts.');
+   const ids=new Set(this.selection({size,collection}).map(v=>v.id));
+   if(!ids.size)throw Error('No waiting posts to prepare.');
+   this.preview=null;
+   return this.queue.start(size,ids,{prepareOnly:true});
+ }
  // shownUpload: the owner already confirmed one post after a preview that named Google.
  async start(options={},shownUpload=false){
   const {size=10,collection='All',id}=options;

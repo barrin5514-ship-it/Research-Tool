@@ -218,6 +218,12 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(path==='/api/projects/recheck/preview'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.prepare(body.id));}
       if(path==='/api/projects/recheck/confirm'){if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(!rechecks)throw Error('Re-check unavailable.');return send(200,rechecks.confirm(body));}
       if(path==='/api/posts/run/preview'||path==='/api/posts/run/confirm'){requireBatchProvider();if(!batches)throw Error('Processing is unavailable.');if(rechecks?.status().running||combinations?.status().running)throw Error('Wait for the current research to finish.');return send(200,path.endsWith('/preview')?batches.prepareSingle(body.id):await batches.confirmSingle(body));}
+      // Only the local preparation pass is allowed here. Analysis still uses its own preview.
+      if(path==='/api/batch/prepare'){
+        if(researchBusy()||sync.running||wishlist.running||referenceHandoff.running)throw Error('Wait for other work to finish.');
+        requireBatchProvider();
+        return send(200,batches.prepareMedia(body));
+      }
       if(path==='/api/batch/preview'){requireBatchProvider();return send(200,batches.prepareBatch(body));}
       if(path==='/api/start'){if(researchBusy())throw Error('Wait for the active research to finish.');if(combinations?.status().running)throw Error('Wait for combined plans to finish.');if(rechecks?.status().running)throw Error('Wait for the project re-check to finish.');requireBatchProvider();return send(200,await batches.start(body));}
       if(path==='/api/balance'){if(!balanceTracker)throw Error('Balance lookup is unavailable.');return send(200,await balanceTracker.refresh());}
@@ -278,7 +284,7 @@ export async function start() {
       return processVideo(job,{
         scratchRoot:join(data,'scratch'),thumbnailRoot:join(data,'thumbnails'),
         cobaltUrl:'http://127.0.0.1:9100',signal,...gate,pace,extract,nativeExtract,cleanReady:!parallel,
-        stopped:()=>Boolean(batches?.current?.stopped),onTimings:times=>store.addStepTimes(job.id,times),
+        stopped:()=>Boolean(batches?.current?.stopped),onTimings:times=>!gate.prepareOnly&&store.addStepTimes(job.id,times),
         analyze:parallel?input=>batches.localAnalysis(input,analyze,process.env.RESEARCH_LOCAL_MODEL):analyze,
         ...(batches?.gemini?{watchVideo:input=>batches.watchVideo(input)}:{}),
         ...(batches?.backup?{describeVideo:input=>batches.describeVideo(input)}:{}),
@@ -291,7 +297,8 @@ export async function start() {
       });
     };
     queue=new ResearchQueue(store,processPost,{
-      concurrency,minIntervalMs:INSTAGRAM_GAP_MS,
+      // Only overlap remote text work. Local GPU tasks still use one slot.
+      concurrency,overlapSummary:researchProvider==='deepseek',minIntervalMs:INSTAGRAM_GAP_MS,
       // A video already kept on this computer needs no download, so it does not wait for the Instagram pause.
       readyInput:id=>retainedInput(join(data,'retained-media'),id)
     });

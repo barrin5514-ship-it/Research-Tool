@@ -374,6 +374,9 @@ export async function processVideo(job, {
   nativeExtract,
   acquireFallback,
   readMetadata,
+  // Preparing keeps the checked input for a later, separately approved run.
+  prepareOnly=false,
+  summaryTurn,
   ready=false,
   acquired=()=>{},
   // The pause between Instagram requests, the single analysis place, and how long this post waited to start. The server supplies them.
@@ -410,7 +413,7 @@ export async function processVideo(job, {
   const referenceJob = (job.collections || []).some((name) => String(name).trim().toLowerCase() === 'reference');
   const retainedRoot = await safeWorkspacePath(path.join(path.dirname(root), 'retained-media'), { create: true });
   const retainedDir = path.join(retainedRoot, String(job.id).replace(/[^A-Za-z0-9_-]/g, '_'));
-  let keepMedia = true;
+  let keepMedia = true, prepared = false;
   let pageCaption = '';
   let pageUsername = '';
   let metadataRead = false;
@@ -424,11 +427,14 @@ export async function processVideo(job, {
   };
   // The items of a slideshow or photo post; null for an ordinary video.
   let slides = null;
-  const savePage = () => writeFile(path.join(attempt, PAGE_FILE), JSON.stringify({ read: metadataRead, caption: pageCaption, username: pageUsername, thumbnail: coverSaved ? result.thumbnail : null })).catch(() => {});
+  const savePage = () => writeFile(path.join(attempt, PAGE_FILE), JSON.stringify({ photoOnly:result.extraction.photoOnly,warnings:result.extraction.warnings,read: metadataRead, caption: pageCaption, username: pageUsername, thumbnail: coverSaved ? result.thumbnail : null })).catch(error => {if(prepareOnly)throw error;});
   async function reusePage() {
     try {
       const page = JSON.parse(await readFile(path.join(retainedDir, PAGE_FILE), 'utf8'));
       toolDownload = true;
+      // Preserve the original photo checks and any acquisition warnings on reuse.
+      if(slides && page.photoOnly===true && slides.every(x=>x.kind==='image'))result.extraction.photoOnly=true;
+      if(Array.isArray(page.warnings))result.extraction.warnings.push(...page.warnings.filter(x=>typeof x==='string'));
       if (page.read) usePage(String(page.caption || ''), String(page.username || ''));
       if (page.thumbnail) { result.thumbnail = page.thumbnail; coverSaved = true; }
       await savePage();
@@ -460,7 +466,7 @@ export async function processVideo(job, {
             bytes = info.size;
             result.extraction.mode = 'retained';
             await reusePage();
-            result.extraction.warnings.push('Reused the video kept from the last failed attempt. No new download was needed.');
+            result.extraction.warnings.push('Reused a saved video. No new download was needed.');
             break;
           }
         } catch {}
@@ -487,6 +493,8 @@ export async function processVideo(job, {
           throw new ProcessingError(error.code || 'SLIDESHOW_FAILED', String(error.message || 'The pictures could not be downloaded.').slice(0, 300));
         } finally { pace.after(); }
         const saved = await saveSlides({ folder: attempt, items: post.items, ffmpeg: (args) => command(ffmpeg, args, attemptSignal) });
+        // A partial carousel must not become a prepared post.
+        if(prepareOnly && (post.reason||saved.problems.length))fail('SLIDESHOW_FAILED','Could not prepare every item.');
         if (!saved.slides.length) fail('SLIDESHOW_FAILED', post.reason || 'None of the pictures in this post could be downloaded.');
         // A partial download could be missing a video, so only suggest complete photo sets.
         result.extraction.photoOnly = !post.reason && !saved.problems.length && saved.slides.every(item => item.kind === 'image');
@@ -554,6 +562,7 @@ export async function processVideo(job, {
         }catch(error){
           // Leave DeepSeek's title when the page cannot be read safely. A missing
           // Personafy file is noted on the result so it is not silently ignored.
+          if(prepareOnly&&error?.safetyStop)throw new ProcessingError('INSTAGRAM_LOGIN_REQUIRED','Check Instagram access.',{stopBatch:true});
           if(error?.dependencyMissing)result.extraction.warnings.push(error.message);
         }
       }
@@ -562,7 +571,7 @@ export async function processVideo(job, {
     // The next video may start downloading now. This one waits until the video before it has been analyzed.
     acquired();
     interruption(attemptSignal);
-    await timed('waiting',()=>analysisTurn());
+    if(!prepareOnly)await timed('waiting',()=>analysisTurn());
     interruption(signal);
     const prepareBegan = performance.now();
     onStep('prepare');
@@ -582,7 +591,7 @@ export async function processVideo(job, {
         slide.seconds = Math.min(MAX_SECONDS, Number(info.format?.duration) || 0);
         slide.hasAudio = Boolean(info.streams?.some((stream) => stream.codec_type === 'audio'));
         duration += slide.seconds;
-        frames.push(...(await sampleFrames(slide.path, slide.seconds, 3, `slide-${slide.position}-frame`)).map((frame) => ({ ...frame, timeSeconds: slide.position, label: label + ' (video)' })));
+        if(!prepareOnly)frames.push(...(await sampleFrames(slide.path, slide.seconds, 3, `slide-${slide.position}-frame`)).map((frame) => ({ ...frame, timeSeconds: slide.position, label: label + ' (video)' })));
       }
       result.extraction = { ...result.extraction, downloadedBytes: bytes, durationSeconds: duration, slides: parts.length, hasAudio: parts.some((slide) => slide.hasAudio) };
     } else {
@@ -636,6 +645,24 @@ export async function processVideo(job, {
     return taken;
     }
     timings.prepare = Math.round(performance.now() - prepareBegan);
+    // Stop here before any model sees the post. The finally block moves the validated files.
+    if(prepareOnly){
+      // If Instagram gave no cover, use a real picture from the checked file now.
+      // Do not overwrite a better cover that a separate repair already saved.
+      if(thumbnailRoot&&!coverSaved&&!fixturePath){
+        try{
+          const frame=await pickThumbnailFrame({input:slides?null:input,attempt,frames,duration,ffmpeg,signal:attemptSignal,ensureFrames});
+          if(frame){
+            result.thumbnail=await retainFrameThumbnail({thumbnailRoot,attempt,framePath:frame,id:job.id,ffmpeg,signal:attemptSignal,missingOnly:true});
+            coverSaved=true;
+          }
+        }catch{ /* A missing cover can still be repaired during analysis. */ }
+        if(coverSaved&&result.extraction.mode!=='retained')await savePage();
+      }
+      interruption(attemptSignal);
+      prepared=true;
+      return {prepared:true};
+    }
     // Gemini watches the real file first. If it cannot, the reason is noted and the older method below still runs.
     let videoNotes;
     if (analyze && watchVideo) {
@@ -758,6 +785,8 @@ export async function processVideo(job, {
       }
       return copies;
     }
+    // With vision finished, the next post can start while this summary runs.
+    if(summaryTurn)await timed('waiting',summaryTurn);
     let analyzed;
     // The free local analysis reads at most six pictures, and small ones.
     const shown = slides && !videoNotes ? await smaller(spread(frames, 6)) : frames;
@@ -827,7 +856,13 @@ export async function processVideo(job, {
     if (!currentOwner || currentOwner.token !== owner.token || currentOwner.pid !== process.pid) {
       fail('UNSAFE_CLEANUP', 'The scratch ownership marker is missing or changed; the directory was preserved.');
     }
-    if (ready && (keepMedia || referenceJob || !(cleanReady || toolDownload))) {
+    if(prepareOnly){
+      // Never replace an older retained folder or keep a failed partial download.
+      if(prepared && result.extraction.mode!=='retained'){
+        try{await rename(attempt,retainedDir);}
+        catch(error){await rm(attempt,{recursive:true,force:true});throw error;}
+      }else await rm(attempt,{recursive:true,force:true});
+    } else if (ready && (keepMedia || referenceJob || !(cleanReady || toolDownload))) {
       // Retained inputs belong to the saved library. Remove only this attempt's scratch copy.
       await rm(attempt,{recursive:true,force:true});
       result.extraction.mediaKept=result.extraction.mode==='retained';
@@ -871,4 +906,4 @@ async function pickThumbnailFrame({input,attempt,frames,duration,ffmpeg,signal,e
   for(const frame of ordered){if(!(await nearlyBlack(frame.path,ffmpeg,signal)))return frame.path;}
   return null;
 }
-export async function retainFrameThumbnail({thumbnailRoot,attempt,framePath,id,ffmpeg='ffmpeg',signal}){const retainedRoot=await safeWorkspacePath(thumbnailRoot,{create:true});const small=path.join(attempt,'thumbnail.jpg');await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file','-i',framePath,'-frames:v','1','-vf',"scale=320:320:force_original_aspect_ratio=decrease",'-q:v','5','-threads','1','-y',small],signal);return saveThumbnail(retainedRoot,id,await readFile(small));}
+export async function retainFrameThumbnail({thumbnailRoot,attempt,framePath,id,ffmpeg='ffmpeg',signal,missingOnly=false}){const retainedRoot=await safeWorkspacePath(thumbnailRoot,{create:true});const small=path.join(attempt,'thumbnail.jpg');await command(ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file','-i',framePath,'-frames:v','1','-vf',"scale=320:320:force_original_aspect_ratio=decrease",'-q:v','5','-threads','1','-y',small],signal);return saveThumbnail(retainedRoot,id,await readFile(small),{missingOnly});}
