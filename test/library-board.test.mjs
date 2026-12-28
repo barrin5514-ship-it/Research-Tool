@@ -51,15 +51,17 @@ test('CoachLab permits explicitly selected links only and does not resend duplic
  assert.match(requests[0].summary,/No analysis yet/);
  assert.equal(store.get('Test123').result,null);
 });
-test('two identical private notices are needed and a restored post keeps its original data',async t=>{
+// Private accounts may become accessible again without restoring any post.
+test('private notices never prove removal or cause a second request',async t=>{
  const store=library(t),id='Test123';
- const notice={code:'POST_UNAVAILABLE',privateNotice:true};
- for(const second of [{...notice,redirected:true},{code:'POST_UNAVAILABLE',removalNotice:true},notice]){
-   const responses=[notice,second];
-   await verifyPosts({store,ids:[id],browser:{referenceMetadata:async()=>{throw responses.shift();}},wait:async()=>{}});
-   assert.equal(!store.get(id),second===notice);
- }
- store.restorePost(id);
+ let calls=0;
+ const result=await verifyPosts({store,ids:[id],browser:{referenceMetadata:async()=>{
+   calls++;
+   throw {code:'POST_UNAVAILABLE',privateNotice:true};
+ }},wait:async()=>{}});
+ assert.equal(calls,1);
+ assert.match(result.message,/1 private/);
+ assert.equal(store.postChecks().find(row=>row.id===id).state,'review');
  assert.equal(store.get(id).title,'Saved workout');
 });
 

@@ -50,7 +50,8 @@ export function mountLibrary({getState,action,el,open,message,sendCoach}){
      if(count>20)return info('Select up to 20 for each Instagram check.');
      path=destination==='verify'?'/api/posts/verify':'/api/posts/enrich';
      body.repair=destination==='repair';
-     if(destination==='verify')prompt='Check '+count+' signed-in links? Two matching private or removal notices move a post to recoverable Trash.';
+     // Private posts stay available for a future check.
+     if(destination==='verify')prompt='Check '+count+' signed-in links? Only two explicit removal notices move a post to recoverable Trash. Private posts stay in Review.';
    }
    if(destination==='retry'){
      const failed=ids.filter(id=>state.videos.some(v=>v.id===id&&v.status==='failed'));

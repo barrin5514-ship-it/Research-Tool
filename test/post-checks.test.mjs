@@ -127,3 +127,13 @@ test('verification saves only a matching missing cover and leaves availability i
   assert.deepEqual(requests,[true,true,true,true,false]);
   assert.deepEqual(await readFile(join(thumbnailRoot,thumbnailName('Check01'))),jpeg);
 });
+
+// A delayed page response cannot undo a manual decision made during verification.
+test('manual trash wins while the Instagram page is loading',async t=>{
+  const store=setup(t);
+  await verifyPosts({store,browser:{referenceMetadata:async()=>{
+    store.setPostCheck('Check01','trash');
+    return {itemList:{items:[{}]}};
+  }}});
+  assert.equal(store.postChecks()[0].state,'trash');
+});

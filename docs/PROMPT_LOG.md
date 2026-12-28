@@ -1855,3 +1855,13 @@ Bolo asked to continue the 251 missing thumbnails. Signed-in repair checked 22 p
 Local media and cached image references supplied no new exact matches. Six downloader attempts returned empty results. Three public embeds loaded without an image while a known working embed returned its picture. These responses do not establish deletion.
 
 Manual and idle verification now save a missing cover from the exact matched item list during the existing visit. They ignore suggested images and screenshots and keep existing files. Image errors do not change availability. The dashboard was restarted after the transfer finished. DeepSeek remains selected. All 548 tests and four media checks passed. See FULL_TEST_OUTPUT_20261227_VERIFY_COVERS.txt.
+
+## Verify Review and check missing covers for actual removals
+
+Bolo requested verification of Review, recovery of missing covers and recoverable Trash only for actual removals. Private notices now stay in Review. Two explicit removal notices from independent signed-in visits to the exact post are required. Checks report separate reasons for ambiguous responses and respect manual decisions made during a check.
+
+The live missing count changed from 250 to 242 before verification as Trash changed from 34 to 47. No new images accounted for those eight gaps. All 66 original Review links were checked, including one with an existing picture. Instagram redirected 27 and returned generic unavailable pages for 39. The same signed-in browser returned the exact cover on a separate working control.
+
+Across those 66 and 176 additional links, five posts returned exact covers, 93 redirected and 144 showed unavailable pages. No confirmed removals and no verification moves to Trash. All five JPEGs decoded at 288 × 512, passed brightness checks and had titles. The dashboard finished with 237 missing covers, including 236 in Review and one synthetic DeepSeek test entry that was never requested from Instagram. Review also includes one post with an existing cover. The site did not disclose why individual links were unavailable.
+
+No paid calls or sends. DeepSeek confirmed. All 549 tests and four media checks passed. Full output is in FULL_TEST_OUTPUT_20261227_REVIEW_REMOVALS.txt.
