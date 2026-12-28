@@ -25,16 +25,21 @@ let resultFilter='all',highlightedLinks=new Set(),selectedPostId=null,singleRunP
 let state,filter='All',busy=false,visibleLimit=25,skippedLimit=10,openDetails=new Set(),openAnswers=new Set(),openCombined=new Set();
 const $=id=>document.getElementById(id);
 const el=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
-const unavailableMessage='The local server is unavailable. Restart it to resume your library.';
+// Reconnect on the next poll. A UI error or a missed poll is not a failed transfer.
+const unavailableMessage='Reconnecting to Research Agent… Transfer status will refresh automatically.';
+let foreground=null;
+let missedPolls=0;
 function message(text){$('message').textContent=text;}
 async function action(path,body={},reload=true){
   if(busy)throw Error('Another change is saving. Try again in a moment.');busy=true;
-  try{const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);if(reload)await refresh();return result;}
-  catch(e){message(e.message);throw e;}finally{busy=false;}
+  // Keep a visible activity indicator for actions without a server-side counter.
+  foreground={id:'request',title:path==='/api/coachlab/send'?'Sending to CoachLab':path==='/api/reference-handoff/send'?'Preparing Personafy handoff':'Updating Research Agent',text:'Waiting for confirmation…',percent:null};
+  try{renderProgress();const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json','x-research-token':state.csrf},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);if(reload)await refresh();return result;}
+  catch(e){message(e.message);throw e;}finally{busy=false;foreground=null;renderProgress();}
 }
 // Share the same local filing, verification and send controls across all lists.
 // Keep the opened section close to its navigation instead of below a long grid.
-const board=mountLibrary({getState:()=>state,action,el,message,open:v=>postTitleLink(v).click()});
+const board=mountLibrary({sendCoach:ids=>sendPosts('coachlab',ids,true),getState:()=>state,action,el,message,open:v=>postTitleLink(v).click()});
 for(const button of document.querySelectorAll('#shelf-nav button'))button.onclick=()=>{
  const id=button.dataset.area;
  $('library-browse').hidden=!['library-browse','excluded'].includes(id);
@@ -59,7 +64,7 @@ let labSend=null;const doneRows=new Map();
 function renderProgress(){
   if(!state)return;
   const now=Date.now();for(const [id,row] of doneRows)if(row.until<now)doneRows.delete(id);
-  const rows=[...progressRows(state,now,labSend),...doneRows.values()],host=$('live-progress-rows'),seen=new Set();
+  const rows=[...progressRows(state,now,labSend),...(foreground&&!labSend?[foreground]:[]),...doneRows.values()],host=$('live-progress-rows'),seen=new Set();
   $('live-progress').hidden=!rows.length;
   const main=rows.find(row=>!row.done);$('live-progress-summary').textContent=main?(main.percent===null?main.title:main.title+' · '+main.percent+'%'):'Finished';
   for(const row of rows){
@@ -79,12 +84,12 @@ function renderProgress(){
 setInterval(renderProgress,1000);
 function announceDone(id,title,text){doneRows.set(id,{id,title,text,percent:100,done:true,until:Date.now()+12000});}
 // Every send button uses this. CoachLab posts go one at a time, so the bar shows exactly how many are done.
-async function sendPosts(kind,ids){
+async function sendPosts(kind,ids,confirmLinks=false){
   if(kind==='personafy')return (await action('/api/reference-handoff/send',{ids})).message;
   if(labSend)throw Error('Another send to CoachLab is still running.');
   let sent=0;const problems=new Set();labSend={done:0,total:ids.length};renderProgress();
-  try{for(const id of ids){const result=(await action('/api/coachlab/send',{ids:[id]},false)).results[0];if(result.reason)problems.add(result.reason);else sent++;labSend.done++;renderProgress();if(result.status==='failed')break;/* CoachLab is not answering, so the rest would fail too. */}}
-  finally{labSend=null;await refresh().catch(()=>{});}
+  try{for(const id of ids){const result=(await action('/api/coachlab/send',{ids:[id],confirmLinks},false)).results[0];if(result.reason)problems.add(result.reason);else sent++;labSend.done++;renderProgress();if(result.status==='failed')break;/* CoachLab is not answering, so the rest would fail too. */}}
+  finally{if(labSend.done===labSend.total)announceDone('coach-finished','CoachLab sends checked',sent+' of '+ids.length+' sent');labSend=null;await refresh().catch(()=>{});}
   return 'Sent '+sent+' of '+ids.length+' to CoachLab.'+(problems.size?' Not sent: '+[...problems].join(' '):'');
 }
 // Sends the ticked posts of one project. The result is always shown, in the page banner and beside the buttons.
@@ -305,7 +310,10 @@ function renderReferenceHandoff(value){
  }
  // Preview and verification changes can arrive while the handoff records stay the same.
  renderPersonafyPicker(new Set(items.filter(item=>item.status==='Done').map(item=>item.code)));
- $('reference-handoff-folder').textContent=value.root;
+ // The handoff folder is a staging area. A playable independent copy is a separate milestone.
+ const receipts=state.copyReceipts;
+ $('reference-handoff-folder').textContent=receipts?receipts.posts+' verified in Personafy · '+(receipts.bytes/1048576).toFixed(1)+' MB of duplicate downloads released':value.root;
+ $('reference-handoff-folder').title=value.root;
  // The progress or result message comes first, so it is clear whether anything is happening.
  $('reference-handoff-status').textContent=value.message+' Sent: '+value.sent+', Failed: '+value.failed+', Incomplete: '+value.incomplete+' \u00b7 Last Instagram sync: '+(value.lastSynced?new Date(value.lastSynced).toLocaleString():'Never')+'.';
  const busyElsewhere=state.queue.running||state.queue.active>0||state.rechecks?.running||state.combining?.running||state.savedSync?.running;
@@ -338,13 +346,23 @@ async function refresh(force=true){
   if(request!==refreshId)return;
   if($('message').textContent===unavailableMessage)message('');
   if(!force&&snapshot===lastSnapshot&&!state.videos.some(v=>v.status==='retry_wait'))return;
+  const previous=state;
   const wasSending=state?.referenceHandoff?.running,wasAnalyzing=state?.queue?.running||state?.queue?.active>0,before=state?.videos;
   state=JSON.parse(snapshot);
+  // A stopped or interrupted run must never get a false success bar.
+  for(const [key,title] of [['cleanup','Storage check'],['enrichment','Instagram check'],['rechecks','Recheck'],['wishlist','Price check'],['applying','Plan'],['savedSync','Saved sync'],['combining','Combined ideas']]){
+    const job=state[key];
+    if(previous?.[key]?.running&&job&&!job.running&&!job.stopped&&!job.error&&!job.paused&&(!job.total||job.done>=job.total))
+      announceDone(key+'-finished',title+' finished',job.total?job.total+' checked':'Complete');
+  }
+  if(previous?.queue?.prepareOnly&&wasAnalyzing&&!state.queue.running&&!state.queue.active&&!state.queue.stopReason)announceDone('prepared','Preparation finished',state.queue.readyCount+' ready');
   for(const video of justSent(before,state.videos))announceDone('sent-'+video.id,sentLabel(video),video.result?.title||video.title||video.id);
-  if(wasAnalyzing&&!state.queue.prepareOnly&&!state.queue.running&&!state.queue.active)announceDone('batch-done','Analysis finished',(state.queue.done||0)+' of '+(state.queue.batchSize||0)+' posts done');
+  if(wasAnalyzing&&!state.queue.stopReason&&!state.queue.prepareOnly&&!state.queue.running&&!state.queue.active)announceDone('batch-done','Analysis finished',(state.queue.done||0)+' of '+(state.queue.batchSize||0)+' posts done');
   // When a Personafy send ends, every "Sending…" line is replaced by how it went.
   if(wasSending&&!state.referenceHandoff?.running){
     const result=state.referenceHandoff.message,old=text=>/^(Sending|Added|\d+ posts? will go)/.test(text||'')?result:text;
+    if(/finished/i.test(result)&&!/stopped/i.test(result))announceDone('handoff-finished','Personafy handoff finished',result);
+    $('organize-note').textContent=old($('organize-note').textContent);
     message(old($('message').textContent));destinationMessage=old(destinationMessage);researchMessage=old(researchMessage);
     for(const [id,text] of projectMessages)projectMessages.set(id,old(text));
   }
@@ -715,4 +733,7 @@ $('project-add').onsubmit=event=>{event.preventDefault();action('/api/projects/s
 $('recheck-confirm').onclick=()=>{if(!recheckPreview)return;action('/api/projects/recheck/confirm',{token:recheckPreview.token,confirmed:true}).then(()=>{$('recheck-review').hidden=true;recheckPreview=null;message('Confirmed re-check started.');}).catch(()=>{});};
 $('recheck-cancel').onclick=()=>{$('recheck-review').hidden=true;recheckPreview=null;};
 
-showView();refresh().then(showView).catch(e=>message(e.message));setInterval(()=>{if(!busy&&!batchPending&&!document.hidden&&!polling){polling=true;refresh(false).catch(()=>message(unavailableMessage)).finally(()=>{polling=false;});}},3000);
+showView();refresh().then(showView).catch(e=>message(e.message));setInterval(()=>{if(!busy&&!batchPending&&!document.hidden&&!polling){polling=true;refresh(false).then(()=>{missedPolls=0;}).catch(error=>{
+    if(error instanceof TypeError&&/fetch|network/i.test(error.message)){if(++missedPolls>=2)message(unavailableMessage);}
+    else message('Dashboard update failed. Reload this page to reconnect.');
+  }).finally(()=>{polling=false;});}},3000);

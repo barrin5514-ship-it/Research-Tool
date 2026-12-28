@@ -26,7 +26,7 @@ export function batchPercent(queue={},now=Date.now()){return whole(queue.done||0
 export function progressRows(state,now=Date.now(),labSend=null){
   const rows=[],q=state?.queue||{},title=id=>{const v=(state.videos||[]).find(x=>x.id===id);return v?.result?.title||v?.title||id;};
   if(q.running||q.active){
-    if(q.batchSize>1)rows.push({id:'batch',title:'Analyzing '+q.batchSize+' posts',text:(q.done||0)+' of '+q.batchSize+' done'+(q.running&&q.done&&q.estimatedSecondsLeft?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':''),percent:batchPercent(q,now)});
+    if(q.batchSize>1)rows.push({id:'batch',title:(q.prepareOnly?'Preparing ':'Analyzing ')+q.batchSize+' posts',text:(q.done||0)+' of '+q.batchSize+' done'+(q.running&&q.done&&q.estimatedSecondsLeft?' · about '+Math.max(1,Math.ceil(q.estimatedSecondsLeft/60))+' min left':''),percent:batchPercent(q,now)});
     for(const [id,step] of Object.entries(q.steps||{}))rows.push({id:'post-'+id,title:title(id),...stepProgress(step,now)});
   }
   const hand=state?.referenceHandoff;
@@ -35,7 +35,13 @@ export function progressRows(state,now=Date.now(),labSend=null){
     rows.push(p?.total?{id:'personafy',title:'Sending to Personafy',text:p.code?'Post '+(p.tried+1)+' of '+p.total+' · '+title(p.code):p.tried+' of '+p.total+' done · short pause before the next',percent:whole(p.tried,p.code?95*within(now-p.since,SEND_SECONDS):0,p.total)}:{id:'personafy',title:'Personafy references',text:'Checking what is new',percent:null});
   }else if(hand?.queued?.length)rows.push({id:'personafy-line',title:'Waiting to go to Personafy',text:hand.queued.length+(hand.queued.length===1?' post starts':' posts start')+' when the current work ends',percent:0});
   if(labSend)rows.push({id:'coachlab',title:'Sending to CoachLab',text:labSend.done+' of '+labSend.total+' done',percent:whole(labSend.done,0,labSend.total)});
-  for(const [key,text] of [['savedSync','Checking Instagram for new saved posts'],['rechecks','Rechecking a project'],['combining','Combining ideas']])if(state?.[key]?.running)rows.push({id:key,title:text,text:'Working',percent:null});
+  // Use completed items wherever a total is known. A moving bar means no total yet.
+  for(const [key,text] of [['savedSync','Syncing Instagram'],['rechecks','Rechecking posts'],['combining','Combining ideas'],['applying','Building a plan'],['enrichment','Checking Instagram links and covers'],['wishlist','Checking prices'],['cleanup','Verifying Personafy copies']]){
+    const work=state?.[key];
+    if(!work?.running)continue;
+    const count=Number.isFinite(work.done)&&work.total>0;
+    rows.push({id:key,title:text,text:count?work.done+' of '+work.total+' checked':'Working…',percent:count?whole(work.done,0,work.total):null});
+  }
   return rows;
 }
 /** Posts that were sent since the last look, for a short "Sent" line. */

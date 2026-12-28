@@ -4,7 +4,7 @@ import {previewTitle,errorPageTitle} from './add-links.mjs';
 import {thumbnailNode} from './thumbnail-view.mjs';
 
 // Keep selections on the current page only. A background refresh must not change a choice.
-export function mountLibrary({getState,action,el,open,message}){
+export function mountLibrary({getState,action,el,open,message,sendCoach}){
  const $=id=>document.getElementById(id);
  const picked=new Set();
  let focused=null;
@@ -61,7 +61,8 @@ export function mountLibrary({getState,action,el,open,message}){
    if(prompt&&!confirm(prompt))return;
    pending=true;sync();
    try{
-     const response=await action(path,body);
+     // Count confirmed sends one at a time using the same global progress bar.
+     const response=destination==='send-coach'?{message:await sendCoach(ids)}:await action(path,body);
      if(destination==='verify'||destination==='repair')$('library-handoff').open=true;
      picked.clear();key='';
      info(response.message||'Selection updated.');

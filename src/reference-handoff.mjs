@@ -70,7 +70,8 @@ export class ReferenceHandoff{
  // A post is handled only if Personafy really has a good copy (goodCodes, from the check of its files) or our own hand-off is Done.
  // status() and every run turn Done into Incomplete when the files are no longer there. The lists saved by earlier versions
  // ("reference-handoff-baseline" and "reference-handoff-handled") named posts that were never checked, so they are no longer read.
- handledCodes(){return new Set([...this.store.db.prepare("SELECT id FROM post_checks WHERE state='trash'").all().map(row=>row.id),...(this.store.setting('personafy-reference-audit-summary',{}).goodCodes||[]),...this.rows().filter(r=>r.status==='Done').map(r=>r.code)]);}
+ // Never put a verified import back in the automatic or older-reference queue.
+ handledCodes(){return new Set([...this.store.db.prepare("SELECT id FROM post_checks WHERE state='trash' UNION SELECT id FROM verified_personafy").all().map(row=>row.id),...(this.store.setting('personafy-reference-audit-summary',{}).goodCodes||[]),...this.rows().filter(r=>r.status==='Done').map(r=>r.code)]);}
  // Posts the owner marked "Not reference", with either button.
  // Respect owner filing and avoid placing food or exercise clips in automatic visual sends.
  notReference(){
@@ -184,8 +185,12 @@ export class ReferenceHandoff{
   if(!unique.length)throw Error('Choose at least one post.');
   const videos=unique.map(id=>this.store.get(id)).filter(Boolean);
   if(!videos.length)throw Error('Those posts are no longer in the library.');
+  // Count actual work before returning a banner. Existing handoffs need no new send.
+  const complete=new Set(this.rows().filter(row=>row.status==='Done').map(row=>row.code));
+  const pending=videos.filter(video=>!complete.has(video.id)&&!this.repairable.has(video.id));
+  if(!pending.length)return {message:'The handoff already has '+(videos.length===1?'this post':'these posts')+'. No new transfer started.'};
   // The owner sends these again, so an earlier "Bring back" no longer counts.
-  for(const video of videos)this.store.setSentChoice(video.id,null);
+  for(const video of pending)this.store.setSentChoice(video.id,null);
   const record=video=>{const existing=this.rows().find(row=>row.code===video.id);return {...(existing||{}),code:video.id,url:video.url,status:'Incomplete',automaticRetryUsed:true,manual:true,attempts:existing?.attempts||0,files:existing?.files||[],caption:video.result?.title||video.title,postedAt:existing?.postedAt||null};};
   const needed=video=>this.rows().find(row=>row.code===video.id)?.status!=='Done'&&!this.repairable.has(video.id);
   // A batch or another send is running: these wait in a saved line and start by themselves afterwards (sendWaiting).
@@ -201,14 +206,15 @@ export class ReferenceHandoff{
    return {message:'Added '+added.length+' post'+(added.length===1?'':'s')+' to the Personafy line. No AI calls.'};
   }
   // A new hand-picked send clears an earlier Stop press.
-  this.sending=new Set(videos.map(video=>video.id));
+  this.sending=new Set(pending.map(video=>video.id));
   this.running=true;this.progress=null;this.stopping=false;
   // If the browser helpers are missing, say so now rather than queueing sends that cannot work.
   try{await this.browser?.requireCapture?.();}catch(error){this.running=false;throw error;}
   this.finished=(async()=>{
    try{
     if(await this.restoreMissing())await this.index();
-    const queue=videos.filter(needed).map(record);
+    const queue=pending.filter(needed).map(record);
+    if(!queue.length){this.say('Copies restored from disk. No new transfer was needed.');return;}
     // Mark every chosen post as waiting, so all of them show in the list straight away.
     for(const record of queue)this.save({...record,reason:'Waiting for its turn.'});
     this.line=queue;
@@ -216,7 +222,7 @@ export class ReferenceHandoff{
    }catch(error){this.say('Send stopped: '+handoffReason(error));}
    finally { this.running=false;this.line=null;this.sending=new Set(); }
   })();
-  return {message:'Sending '+videos.length+' post'+(videos.length===1?'':'s')+' to Personafy, one at a time. No AI calls.'};
+  return {message:'Sending '+pending.length+' post'+(pending.length===1?'':'s')+' to Personafy, one at a time. No AI calls.'};
  }
  // "Send older references to Personafy": one press sends at most 30, one at a time, 20 seconds apart. The list is worked out again on every
  // press, so a run that was stopped, or cut off when the tool closed, carries on with the posts still left. No AI calls.
@@ -252,7 +258,8 @@ export class ReferenceHandoff{
    for(const row of this.rows())if(row.status==='Done'&&!await this.good(row,{probe:false}))this.save({...row,status:'Incomplete',complete:false,reason:MISSING_COPY});
    if(await this.restoreMissing())await this.index();
    const handled=this.handledCodes();
-   /* Least recently tried first, so with more than 30 waiting every post gets its turn (Codex audit, 20 Dec 2026). */const waiting=this.rows().filter(r=>(r.manual||!handled.has(r.code))&&!this.repairable.has(r.code)&&['Failed','Incomplete'].includes(r.status)&&(id==='all'||r.code===id)).sort((a,b)=>(Date.parse(a.lastAttempt)||0)-(Date.parse(b.lastAttempt)||0));rows=waiting.slice(0,30);var left=waiting.length-rows.length;
+   /* Least recently tried first, so with more than 30 waiting every post gets its turn (Codex audit, 20 Dec 2026). */const received=new Set(this.store.db.prepare('SELECT id FROM verified_personafy').all().map(r=>r.id));
+   const waiting=this.rows().filter(r=>!received.has(r.code)&&(r.manual||!handled.has(r.code))&&!this.repairable.has(r.code)&&['Failed','Incomplete'].includes(r.status)&&(id==='all'||r.code===id)).sort((a,b)=>(Date.parse(a.lastAttempt)||0)-(Date.parse(b.lastAttempt)||0));rows=waiting.slice(0,30);var left=waiting.length-rows.length;
    if(!rows.length)throw Error('No failed or incomplete hand-offs are ready to retry.');
   }catch(error){this.running=false;throw error;}
   this.say('Retry is starting: '+rows.length+' post(s).'+(left>0?' '+left+' more wait for the next Retry all.':''));

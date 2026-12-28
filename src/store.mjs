@@ -19,6 +19,8 @@ export class LibraryStore {
         status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
         available_at INTEGER NOT NULL DEFAULT 0, error TEXT, result_json TEXT,
         review_status TEXT NOT NULL DEFAULT 'New', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      -- A receipt keeps a confirmed Personafy copy out of active work after a reimport.
+      CREATE TABLE IF NOT EXISTS verified_personafy(id TEXT PRIMARY KEY,checked INTEGER NOT NULL,bytes INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS post_checks(id TEXT PRIMARY KEY, state TEXT NOT NULL, checked INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS memberships (
         video_id TEXT NOT NULL REFERENCES videos(id), name TEXT NOT NULL,
@@ -150,6 +152,7 @@ export class LibraryStore {
       coalesce(c.state,'review') state,c.checked
       FROM flagged f LEFT JOIN videos v ON v.id=f.id LEFT JOIN post_checks c ON c.id=f.id
       LEFT JOIN reference_handoffs h ON h.code=f.id
+      WHERE f.id NOT IN (SELECT id FROM verified_personafy)
       ORDER BY coalesce(c.checked,0),f.id`).all();
   }
   setPostCheck(id,state) {
@@ -202,19 +205,19 @@ export class LibraryStore {
     // Fetch the per-video flags once instead of running two queries for every row.
     const overrides = new Set(this.db.prepare('SELECT video_id FROM research_overrides').all().map(row => row.video_id));
     const september = new Set(this.db.prepare('SELECT video_id FROM export_presence WHERE september=1 AND october=0').all().map(row => row.video_id));
-    return this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') ORDER BY created_at DESC,id").all().map(row => ({
+    return this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND id NOT IN (SELECT id FROM verified_personafy) ORDER BY created_at DESC,id").all().map(row => ({
       ...row, title: repairText(row.title)||'Instagram video', sentTo: sent.get(row.id)||null, researchOverride: overrides.has(row.id), septemberOnly: september.has(row.id), result: row.result_json ? this.applyManual(row.id,JSON.parse(row.result_json)) : null, result_json: undefined,
       collections: grouped.get(row.id) || []
     }));
   }
   get(id) {
-    const row=this.db.prepare("SELECT * FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash')").get(id);
+    const row=this.db.prepare("SELECT * FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND id NOT IN (SELECT id FROM verified_personafy)").get(id);
     return row && {...row,title:repairText(row.title)||'Instagram video',sentTo:this.sentMap().get(row.id)||null,researchOverride:Boolean(this.db.prepare('SELECT 1 FROM research_overrides WHERE video_id=?').get(row.id)),result:row.result_json?this.applyManual(row.id,JSON.parse(row.result_json)):null,result_json:undefined,
       collections:this.db.prepare('SELECT name FROM memberships WHERE video_id=? ORDER BY name').all(id).map(x=>x.name)};
   }
   claim(now = Date.now(), allowedIds = undefined) {
     return this.transaction(() => {
-      const candidates = this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status IN ('pending','retry_wait') AND available_at <= ? ORDER BY created_at,id").all(now);
+      const candidates = this.db.prepare("SELECT * FROM videos WHERE id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND id NOT IN (SELECT id FROM verified_personafy) AND status IN ('pending','retry_wait') AND available_at <= ? ORDER BY created_at,id").all(now);
       const row = candidates.find(x => !allowedIds || allowedIds.has(x.id));
       if (!row) return undefined;
       this.db.prepare("UPDATE videos SET status='running',attempts=attempts+1,updated_at=?,error=NULL WHERE id=?").run(now, row.id);
@@ -297,7 +300,7 @@ export class LibraryStore {
       this.db.prepare('INSERT INTO events(video_id,action,detail,at) VALUES(?,?,?,?)').run(id, 'review', status, Date.now());
     });
   }
-  hasReady(ids, now = Date.now()) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status IN ('pending','retry_wait') AND available_at<=?").get(id,now)); }
-  hasWaiting(ids) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND status='retry_wait'").get(id)); }
+  hasReady(ids, now = Date.now()) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND id NOT IN (SELECT id FROM verified_personafy) AND status IN ('pending','retry_wait') AND available_at<=?").get(id,now)); }
+  hasWaiting(ids) { return [...ids].some(id => this.db.prepare("SELECT 1 FROM videos WHERE id=? AND id NOT IN (SELECT id FROM post_checks WHERE state='trash') AND id NOT IN (SELECT id FROM verified_personafy) AND status='retry_wait'").get(id)); }
   close() { this.db.close(); }
 }

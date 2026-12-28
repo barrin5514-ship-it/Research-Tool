@@ -1,3 +1,4 @@
+import {releaseCopies} from './personafy-cleanup.mjs';
 import {retainedInput} from './ready-analysis.mjs';
 import {ReferenceHandoff} from './reference-handoff.mjs';
 import {SavedSync} from './saved-sync.mjs';
@@ -49,7 +50,7 @@ async function readJson(req) {
   for await (const chunk of req) { length += chunk.length; if (length > MAX_BODY) { const error = new Error('These files are too large to upload together. Choose fewer files under 25 MB each.'); error.status = 413; throw error; } chunks.push(chunk); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Invalid JSON request'); }
 }
-export function createApp({store,queue,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={},deepseekKey=process.env.DEEPSEEK_API_KEY,deepseekFetch=fetch,coachlabSettings={}}) {
+export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false,researchProvider='deepseek',paidApproval=false,port=5199,thumbnailRoot=join(ROOT,'.research-data','thumbnails'),onShutdown,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:key='',braveQuota=unlimitedQuota,handoffOptions={},deepseekKey=process.env.DEEPSEEK_API_KEY,deepseekFetch=fetch,coachlabSettings={}}) {
   // Paid actions work whenever this session has a DeepSeek key, including when batches use the local AI (25 Dec 2026).
   // Without one they say so straight away, instead of showing a price and then failing. Every action still asks before it spends.
   const deepseekReady=researchProvider==='deepseek'||Boolean(deepseekKey?.trim());
@@ -105,6 +106,18 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       .finally(()=>{enrichment.running=false;});
   },300000);
   reviewTimer.unref();
+  // Only the production library performs automatic cleanup, and only during idle periods.
+  const cleanup={running:false,done:0,total:0};
+  let cleaning=Promise.resolve(),closing=false,lastCleanup=0;
+  const canClean=()=>!closing&&!researchBusy()&&!referenceHandoff.running&&!sync.running&&!coachlab.running;
+  const cleanupTimer=setInterval(()=>{
+    if(!cleanupEnabled||cleanup.running||!canClean()||Date.now()-lastCleanup<3600000)return;
+    lastCleanup=Date.now();
+    Object.assign(cleanup,{running:true,done:0,total:0});
+    cleaning=releaseCopies({store,active:canClean,onProgress:p=>Object.assign(cleanup,p)})
+      .catch(()=>{cleanup.paused=true;}).finally(()=>{cleanup.running=false;});
+  },60000);
+  cleanupTimer.unref();
   const server = createServer(async (req,res) => {
     const origin = `http://127.0.0.1:${server.address()?.port || port}`;
     const send = (status,body,type='application/json; charset=utf-8') => {
@@ -119,7 +132,7 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       if(req.method==='GET'&&path.startsWith('/api/thumbnails/')){try{return send(200,await readThumbnail(thumbnailRoot,path.slice('/api/thumbnails/'.length)),'image/jpeg');}catch{return send(404,{error:'Thumbnail unavailable'});}}
       // Product pictures are proxied so the page never loads third-party images directly.
       if(req.method==='GET'&&path.startsWith('/api/shopping-image/')){try{const raw=decodeURIComponent(path.slice('/api/shopping-image/'.length));if(!wishlist.imageAllowed(raw))return send(404,{error:'Picture unavailable'});const image=await fetchShoppingImage(raw);return send(200,image.bytes,image.type);}catch{return send(404,{error:'Picture unavailable'});}}
-      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',libraryFiles:store.setting('library-files',{}),savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),postChecks:store.postChecks(),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:coachlab.configured,auto:coachlab.auto,sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
+      if (req.method === 'GET' && path === '/api/state') return send(200,{application:'instagram-research-library',cleanup,copyReceipts:store.db.prepare('SELECT count(*) AS posts, coalesce(sum(bytes),0) AS bytes FROM verified_personafy').get(),libraryFiles:store.setting('library-files',{}),savedSync:sync.status(),referenceHandoff:await referenceHandoff.status(),wishlist:wishlist.list(),instagramBrowser:browserSession?await browserSession.status():null,deepseekUsage:await readUsage(USAGE_FILE),videos:await thumbnailVideos(store.list(),thumbnailRoot),projects:store.projects().map(p=>({...p,draft:DRAFT_PROFILES[p.name]||null})),combinedPlans:store.combinations(),combining:combinations?.status()||{running:false},applyPlans:store.applyPlans(),applying:applyPlans.status(),destinationFeedback:store.destinationFeedback(),excludedCollections:store.excludedCollections(),researchCounts:researchCounts(store.list(),store.excludedCollections()),postChecks:store.postChecks(),enrichment:{...enrichment},rechecks:savedAnalysis.running?{running:true,project:'saved result',done:0,total:1,costUSD:0}:rechecks?.status()||{running:false},queue:queue.status(),csrf,localAIEnabled,researchProvider,splitAvailable:Boolean(batches?.local&&batches.apiKey),geminiReady:Boolean(batches?.gemini),braveConfigured:Boolean(key),braveQuota:braveQuota.status(),coachlab:{configured:coachlab.configured,auto:coachlab.auto,sends:store.coachlabSends()},paidApproval:false,batch:batches?await batches.status():null,spending:await usageSummary(USAGE_FILE),mediaCleanup:store.cleanupStats(),balance:balanceTracker?await balanceTracker.get():null,
         limitations:['Choose up to 25 videos. The next video downloads while the current one is analyzed; Instagram requests stay 20 seconds apart.','Windows speech/OCR is available; model reasoning and semantic claim verification remain incomplete.','No background operation after this server stops.','Approval records your decision; it does not modify a project.']});
       if (req.method !== 'POST') return send(404,{error:'Not found'});
       const token = Buffer.from(String(req.headers['x-research-token'] || ''));
@@ -269,8 +282,8 @@ export function createApp({store,queue,localAIEnabled=false,researchProvider='de
       return send(404,{error:'Not found'});
     } catch(e) { return send(e.status || 400,{error:e.message || 'Request failed'}); }
   });
-  server.maintenanceClose=async()=>{clearInterval(reviewTimer);await checking;clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
-  server.on('close',()=>{clearInterval(timer);clearInterval(reviewTimer);});
+  server.maintenanceClose=async()=>{closing=true;clearInterval(cleanupTimer);await cleaning;clearInterval(reviewTimer);await checking;clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
+  server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(timer);clearInterval(reviewTimer);});
   return server;
 }
 
@@ -361,7 +374,7 @@ export async function start() {
     let close;
     // The launcher starts the tool without the .env file, so these are read here, the same private way as the other keys.
     const pick=name=>(process.env[name]||settings[name]||'').trim(),coachlabSettings=offline?{url:'',token:''}:{url:pick('COACHLAB_URL'),token:pick('COACHLAB_IMPORT_TOKEN'),ownerEmail:pick('COACHLAB_IMPORT_OWNER_EMAIL')};
-    server = createApp({deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:offline?'':braveKey({...settings,...process.env}),coachlabSettings,braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
+    server = createApp({cleanupEnabled:!offline&&!process.env.RESEARCH_LIBRARY_FILE,deepseekKey,deepseekFetch,store,queue,port,localAIEnabled,researchProvider,paidApproval,browserSession,batches,balanceTracker,rechecks,combinations,braveKey:offline?'':braveKey({...settings,...process.env}),coachlabSettings,braveQuota:new BraveQuota({file:join(data,'brave-usage.json'),limit:Number(process.env.BRAVE_FREE_SEARCHES_PER_MONTH)||1000}),onShutdown:()=>close()});
     await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
     console.log(`Research Library: http://127.0.0.1:${port}\nBatch mode: up to 25 videos per batch, one download and one analysis at a time. Research provider: ${researchProvider}; starts only from dashboard; optional split requires approval.\nStop with Ctrl+C. Media extraction is not complete research.`);
     let closing=false;

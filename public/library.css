@@ -26,3 +26,8 @@
 .filed-row a{overflow-wrap:anywhere}
 .filed-row .video-thumbnail,#batch-posts .video-thumbnail{max-width:110px;max-height:100px;object-fit:contain}
 @media(max-width:600px){#library-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}#library-grid .video-thumbnail{height:150px}#organize-tools{gap:6px}#library-browse .shelf-filters select{flex:1 1 130px}}
+
+/* Indeterminate actions move until the server provides a count. */
+#live-progress .is-open-ended .progress-fill{width:35%!important;animation:travel 1.35s ease-in-out infinite alternate}
+@keyframes travel{from{transform:translateX(0)}to{transform:translateX(180%)}}
+@media(prefers-reduced-motion:reduce){#live-progress .is-open-ended .progress-fill{animation:none}}
