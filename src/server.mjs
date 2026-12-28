@@ -100,7 +100,8 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
     const next=store.postChecks().find(row=>row.state==='review'&&(!row.checked||Date.now()-row.checked>86400000)&&store.get(row.id));
     if(!next)return;
     Object.assign(enrichment,{running:true,total:1,done:0,message:'Checking Instagram availability…'});
-    checking=verifyPosts({store,browser:browserSession,ids:[next.id]})
+    // Idle checks can fill a missing preview just like a manual check.
+    checking=verifyPosts({store,thumbnailRoot,browser:browserSession,ids:[next.id]})
       .then(result=>Object.assign(enrichment,result))
       .catch(()=>{enrichment.stopped='Check the Instagram connection before continuing.';})
       .finally(()=>{enrichment.running=false;});

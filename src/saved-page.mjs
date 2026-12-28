@@ -68,7 +68,8 @@ if(captureThumbnail){
     const notNeeded=value=>error=>{if(captureThumbnail==='optional')return value;throw error;};
     // Read the actual cover at its own aspect ratio, with no surrounding browser background.
     const first=metadata.itemList?.items?.[0];
-    const cover=(first?.kind==='image'?first.url:first?.coverUrl)||metadata.thumbnailUrl;
+    // Only trust the matched item list during verification. Page metadata can include suggestions.
+    const cover=(first?.kind==='image'?first.url:first?.coverUrl)||(captureThumbnail==='cover-only'?null:metadata.thumbnailUrl);
     if(onInstagramMediaServer(cover)){
       try{
         const response=await page('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
@@ -88,6 +89,8 @@ if(captureThumbnail){
         if(response.result?.value)return {...metadata,thumbnailBase64:response.result.value,thumbnailSource:'cover'};
       }catch{/* If the browser refuses the image, use the visible post below. */}
     }
+    // Verification only accepts the actual cover, never a screenshot of nearby suggestions.
+    if(captureThumbnail==='cover-only')return metadata;
     // Crop loaded media in place so a profile icon or blank CDN page cannot become the cover.
     const rect=await evalPage(`(()=>{
       const r=Array.from(document.querySelectorAll('main article img,main article video,main video'))

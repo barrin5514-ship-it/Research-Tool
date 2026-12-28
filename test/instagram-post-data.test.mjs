@@ -96,3 +96,18 @@ test('missing-page titles and engagement counts are not post captions',async()=>
   await assert.rejects(readSavedPage({postUrl:'https://www.instagram.com/p/Test01/',captureThumbnail:true,wait:async()=>{},startBrowser:async()=>({cdp,stop:async()=>{}})}),
     error=>error.code==='POST_UNAVAILABLE'&&!error.removalNotice);
 });
+
+// An unrelated page picture must not be fetched just because verification is running.
+test('cover-only verification ignores page pictures outside the matched post',async()=>{
+  let attempted=false;
+  const cdp={on:()=>()=>{},send:async(method,params)=>{
+    if(method!=='Runtime.evaluate')return {};
+    if(params.expression.includes('new Image()'))attempted=true;
+    return {result:{value:params.expression.includes('application/json')?[]:
+      {path:'/p/Test01/',article:true,thumbnailUrl:cdn('suggestion.jpg'),text:''}}};
+  }};
+  const meta=await readSavedPage({postUrl:'https://www.instagram.com/p/Test01/',captureThumbnail:'cover-only',
+    wait:async()=>{},startBrowser:async()=>({cdp,stop:async()=>{}})});
+  assert.equal(attempted,false);
+  assert.equal(meta.thumbnailBase64,undefined);
+});

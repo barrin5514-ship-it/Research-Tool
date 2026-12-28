@@ -1,3 +1,7 @@
+import {mkdtemp,rm,readdir,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {thumbnailName} from '../src/thumbnails.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryStore} from '../src/store.mjs';
@@ -97,4 +101,29 @@ test('an unavailable page is checked once and a slow page gets all retries',asyn
     else await page;
     assert.equal(looks,text?1:6);
   }
+});
+
+// Simulate one signed-in page load at a time without contacting Instagram.
+test('verification saves only a matching missing cover and leaves availability independent of image errors',async t=>{
+  const store=setup(t);
+  const thumbnailRoot=await mkdtemp(join(tmpdir(),'verify-cover-'));
+  t.after(()=>rm(thumbnailRoot,{recursive:true,force:true}));
+  const jpeg=Buffer.from([255,216,1,255,217]);
+  const page={itemList:{code:'Other',items:[{}]},thumbnailSource:'cover',thumbnailBase64:jpeg.toString('base64')};
+  const requests=[];
+  const browser={referenceMetadata:async(url,options)=>{requests.push(options.keepCover);return page;}};
+  const check=(prepareThumbnail=async bytes=>bytes)=>verifyPosts({store,browser,thumbnailRoot,ids:['Check01'],prepareThumbnail});
+  await check();
+  assert.equal(store.postChecks()[0].state,'review');
+  page.itemList.code='Check01';
+  assert.match((await check(async()=>{throw Error('Dark image');})).message,/Available 1/);
+  page.thumbnailSource='article';
+  await check();
+  assert.deepEqual(await readdir(thumbnailRoot),[]);
+  page.thumbnailSource='cover';
+  await check();
+  page.thumbnailBase64=Buffer.from([255,216,2,255,217]).toString('base64');
+  await check();
+  assert.deepEqual(requests,[true,true,true,true,false]);
+  assert.deepEqual(await readFile(join(thumbnailRoot,thumbnailName('Check01'))),jpeg);
 });

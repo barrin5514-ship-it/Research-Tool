@@ -44,7 +44,8 @@ export function captionFirstLine(value) {
   return line.slice(0, 200);
 }
 
-async function prepareJpeg(bytes, ffmpeg = 'ffmpeg') {
+// Reuse the size and brightness checks when a verification finds a cover.
+export async function prepareJpeg(bytes, ffmpeg = 'ffmpeg') {
   const directory = await mkdtemp(join(tmpdir(), 'research-thumbnail-'));
   try {
     const input = join(directory, 'source');

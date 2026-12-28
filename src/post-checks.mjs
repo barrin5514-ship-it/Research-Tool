@@ -1,13 +1,19 @@
 // Check one post at a time in Research Agent's own signed-in browser.
 import {setTimeout as pause} from 'node:timers/promises';
 
-export async function verifyPosts({store,browser,ids,wait=pause,onProgress=()=>{}}) {
+import {saveThumbnail,thumbnailVideos} from './thumbnails.mjs';
+import {prepareJpeg} from './post-enrichment.mjs';
+
+export async function verifyPosts({store,browser,ids,thumbnailRoot,prepareThumbnail=prepareJpeg,wait=pause,onProgress=()=>{}}) {
   // Manual checks can include selected posts with no prior warning.
   const posts=ids?[...new Set(ids)].filter(id=>{
     const video=store.get(id);
     return video&&video.status!=='running';
   }).map(id=>({id})):store.postChecks().filter(row=>row.state==='review');
   let done=0,trashed=0,available=0,stopped=null;
+  // Only request a picture for library posts that are still missing one.
+  const missing=new Set(thumbnailRoot?(await thumbnailVideos(store.list(),thumbnailRoot))
+    .filter(v=>!v.thumbnailUrl&&!v.result?.extraction?.fixture).map(v=>v.id):[]);
   let first=true;
   for(const {id} of posts) {
     if(!/^[A-Za-z0-9_-]+$/.test(id))continue;
@@ -17,8 +23,20 @@ export async function verifyPosts({store,browser,ids,wait=pause,onProgress=()=>{
       first=false;
       try{
         // Read the exact shortcode, even for an old handoff without a library entry.
-        const page=await browser.referenceMetadata('https://www.instagram.com/p/'+id+'/');
-        if(page?.itemList?.items?.length)state='available';
+        const keepCover=missing.has(id);
+        const page=await browser.referenceMetadata('https://www.instagram.com/p/'+id+'/',{keepCover});
+        if(page?.itemList?.code && page.itemList.code!==id)break;
+        if(page?.itemList?.items?.length){
+          state='available';
+          // A bad image should never change the verdict or overwrite a concurrent repair.
+          if(keepCover&&page.itemList.code===id&&page.thumbnailSource==='cover'&&page.thumbnailBase64){
+            try{
+              const jpeg=await prepareThumbnail(Buffer.from(page.thumbnailBase64,'base64'));
+              const current=store.get(id);
+              if(current&&current.status!=='running')await saveThumbnail(thumbnailRoot,id,jpeg,{missingOnly:true});
+            }catch{/* Leave this cover for a later repair. */}
+          }
+        }
         break;
       }catch(error){
         if(error.code==='BROWSER_BUSY'){stopped='The Instagram browser is busy. Close it and try again.';break;}

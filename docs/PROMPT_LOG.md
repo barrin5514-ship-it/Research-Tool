@@ -1847,3 +1847,11 @@ Bolo reported a misleading 23-post transfer and an unavailable-server banner, th
 Automatic cleanup runs locally during idle periods. It checks the full Personafy copy, compares the handoff and file hashes, and unlinks only exact original media duplicates under Research Agent retained-media. Shared handoff files, CoachLab and Personafy are untouched. A receipt keeps verified posts out of active work and reimport. Historical text is preserved. The first live pass reviewed 157 completed records, verified 83 copies, and released 38,496,182 bytes from six local files. The other 74 were left alone. No overlapping CoachLab sent receipts appeared. See COACHLAB_DUPLICATE_REVIEW.md for the separate read-only audit and proposed removal plan.
 
 The global progress card now includes preparation, checks, cleanup, price checks, plans, and manual CoachLab link sends. It shows activity when totals are unknown and reports a connection problem only after repeated failed polls. Tested the local workflow in isolated Chrome sessions and ran all 546 automated tests and four media checks. See FULL_TEST_OUTPUT_20261227_RECEIPTS_PROGRESS.txt. DeepSeek is still the provider.
+
+## Recover missing covers during post verification
+
+Bolo asked to continue the 251 missing thumbnails. Signed-in repair checked 22 pending posts outside excluded collections and 20 in excluded collections. One cover was recovered with a title and verified locally using FFmpeg at 288 × 512 with average brightness 125. The other 41 went to Review. The remaining count is 250, including 217 excluded. No posts were removed or sent by the repair and no paid calls were made.
+
+Local media and cached image references supplied no new exact matches. Six downloader attempts returned empty results. Three public embeds loaded without an image while a known working embed returned its picture. These responses do not establish deletion.
+
+Manual and idle verification now save a missing cover from the exact matched item list during the existing visit. They ignore suggested images and screenshots and keep existing files. Image errors do not change availability. The dashboard was restarted after the transfer finished. DeepSeek remains selected. All 548 tests and four media checks passed. See FULL_TEST_OUTPUT_20261227_VERIFY_COVERS.txt.
