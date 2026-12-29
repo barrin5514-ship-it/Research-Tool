@@ -30,6 +30,8 @@ It reads only what is about to be committed, and stops the commit when it finds:
 - any secret value copied from a local `.env` file
 - an environment, cookie, session, database, web-recording or key file, or anything from the private folders
 
+If this computer also has a computer-wide pre-commit hook written in Node, it runs after a clean scan. A computer-wide hook that runs `npm run check` runs all the tests, so each commit takes about two minutes.
+
 It names the file, line and kind of problem, and never prints the value. For a made-up example only, add `secret-scan: allow` to that line. That note never excuses a real `.env` value.
 
 Limits: it does not read commit messages or pictures, it cannot recognise every secret format, and `git commit --no-verify` skips it. It does not look for post codes or personal names. `test/repo-privacy.test.mjs` checks for post codes, personal folders and picture files when the tests run.

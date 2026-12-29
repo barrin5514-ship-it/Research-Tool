@@ -1,4 +1,11 @@
 #!/bin/sh
 # Stops a commit that would add keys, tokens, cookies, private files or .env values.
 # Turn it on once per computer with: git config core.hooksPath .githooks
-exec node "$(git rev-parse --show-toplevel)/scripts/secret-scan.mjs" --staged
+node "$(git rev-parse --show-toplevel)/scripts/secret-scan.mjs" --staged || exit $?
+
+# This project's hook setting hides the computer-wide one, so run that one here too.
+# It runs "npm run check" and stops the commit if that fails. Computers without a
+# computer-wide hook just finish after the secret scan above.
+global_hooks=$(git config --global --type=path core.hooksPath)
+if [ -f "$global_hooks/pre-commit" ]; then exec node "$global_hooks/pre-commit" "$@"; fi
+exit 0

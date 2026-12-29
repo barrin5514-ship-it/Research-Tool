@@ -3,7 +3,7 @@
 // something that looks like a real secret (which would block its own commit).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -114,5 +114,32 @@ test('the real Git hook stops a commit with a secret and lets a clean one throug
     git('add', '-f', '.env');
     const forced = git('commit', '-q', '-m', 'env');
     assert.notEqual(forced.status, 0, '.env was committed');
+  } finally { await rm(repo, { recursive: true, force: true }); }
+});
+
+// A made-up computer-wide hook stands in for the real one, so this test works on any computer.
+test('the computer-wide commit check runs after a clean secret scan and can stop the commit', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'commit-check-'));
+  // Point Git at a temporary computer-wide settings file instead of the real one.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(repo, 'global.config') };
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env });
+  try {
+    for (const folder of ['scripts', '.githooks', 'global-hooks']) await mkdir(join(repo, folder));
+    await copyFile(join(ROOT, 'scripts/secret-scan.mjs'), join(repo, 'scripts/secret-scan.mjs'));
+    await copyFile(join(ROOT, '.githooks/pre-commit'), join(repo, '.githooks/pre-commit'));
+    git('init', '-q'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test'); git('config', 'core.hooksPath', '.githooks');
+    git('config', '--global', 'core.hooksPath', join(repo, 'global-hooks').replaceAll('\\', '/'));
+    // Git only runs hooks that are marked as runnable on Mac and Linux.
+    await chmod(join(repo, '.githooks/pre-commit'), 0o755);
+    const commitWithCheck = async (exitCode) => {
+      await writeFile(join(repo, 'global-hooks/pre-commit'), `console.error('check ran'); process.exit(${exitCode});\n`);
+      return git('commit', '-q', '--allow-empty', '-m', 'check exits ' + exitCode);
+    };
+    const failing = await commitWithCheck(1);
+    assert.notEqual(failing.status, 0, 'a failing check did not stop the commit');
+    assert.match(failing.stderr, /check ran/);
+    const passing = await commitWithCheck(0);
+    assert.equal(passing.status, 0, passing.stderr);
+    assert.match(passing.stderr, /check ran/);
   } finally { await rm(repo, { recursive: true, force: true }); }
 });

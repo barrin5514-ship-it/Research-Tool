@@ -1865,3 +1865,9 @@ The live missing count changed from 250 to 242 before verification as Trash chan
 Across those 66 and 176 additional links, five posts returned exact covers, 93 redirected and 144 showed unavailable pages. No confirmed removals and no verification moves to Trash. All five JPEGs decoded at 288 × 512, passed brightness checks and had titles. The dashboard finished with 237 missing covers, including 236 in Review and one synthetic DeepSeek test entry that was never requested from Instagram. Review also includes one post with an existing cover. The site did not disclose why individual links were unavailable.
 
 No paid calls or sends. DeepSeek confirmed. All 549 tests and four media checks passed. Full output is in FULL_TEST_OUTPUT_20261227_REVIEW_REMOVALS.txt.
+
+## Run the commit check after the secret scan
+
+Bolo asked for the computer-wide commit check to cover this project too. This project's own hook setting was hiding it. The project hook now scans for secrets first, then runs the computer-wide hook if there is one. A new `npm run check` command runs all the tests, so a commit takes about two minutes and stops if a test fails.
+
+In a throwaway copy, a failing check and a made-up key were both stopped. No paid calls. DeepSeek confirmed. All 550 tests and the media checks passed. Full output is in FULL_TEST_OUTPUT_20261228_COMMIT_CHECK.txt.
