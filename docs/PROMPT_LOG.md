@@ -1871,3 +1871,13 @@ No paid calls or sends. DeepSeek confirmed. All 549 tests and four media checks 
 Bolo asked for the computer-wide commit check to cover this project too. This project's own hook setting was hiding it. The project hook now scans for secrets first, then runs the computer-wide hook if there is one. A new `npm run check` command runs all the tests, so a commit takes about two minutes and stops if a test fails.
 
 In a throwaway copy, a failing check and a made-up key were both stopped. No paid calls. DeepSeek confirmed. All 550 tests and the media checks passed. Full output is in FULL_TEST_OUTPUT_20261228_COMMIT_CHECK.txt.
+
+## 31 December 2026 — Background verification and recoverable archive
+
+Bolo approved the multi-source verification plan, progress bar and live run on all 182 Review posts. The dashboard now checks Saved tiles, signed-in posts, public previews and identifiable creator profiles. It saves a day 1, 3 and 7 follow-up schedule. Repeated inaccessible links go to a reversible archive only after the required visits. Private and archived links are held out of active work, support Restore and receive weekly recovery checks. Automatic Trash still requires two signed-in removal notices. A progress bar and Stop control accompany verification.
+
+The live run completed the Saved scan and 142 links before a public preview access warning. Of those, 88 were unavailable and 54 redirected. No confirmed removals, private moves, archive moves or new covers. 142 follow-up deadlines were saved. The remaining 40 checks were preserved and verified after a dashboard restart. Automatic checks pause until access is restored and the run is resumed. No warning was bypassed. The 182 missing images include one synthetic test record outside Review. No local exact matches were found among 80 retained files or 402 Personafy references. No paid model calls or sends. DeepSeek confirmed.
+
+npm run check passed 557 tests and npm run test:media passed four offline media checks. Complete output is in FULL_TEST_OUTPUT_20261231_AVAILABILITY.txt. The time-based decisions and resume flow were tested offline. The live seven-day cycle is pending.
+
+The additional commit-hook run timed out in the simulated handoff stop-and-restart test. It passed in the original full check and all six isolated production-wiring tests passed on rerun. No timeout or test was changed.

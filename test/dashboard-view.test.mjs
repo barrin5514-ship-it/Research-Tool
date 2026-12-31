@@ -246,3 +246,37 @@ test('handoff Trash requires confirmation, hides the row, and Restore brings it 
   assert.equal(restored.referenceHandoff.items[0].status,'Failed');
   assert.equal(restored.videos[0].title,'Sample');
 });
+
+// A restart must preserve the interrupted selection without sending another request on its own.
+test('resume continues the remaining check and finishes the original progress bar',async t=>{
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const root=await mkdtemp(join(tmpdir(),'resume-checks-'));
+  const store=new LibraryStore(':memory:');
+  for(const id of ['First01','Last001']){
+    store.import([{shortcode:id,url:'https://www.instagram.com/p/'+id+'/',title:'Sample',collections:[]}]);
+    store.setPostCheck(id,'review');
+  }
+  store.setSetting('paused-verification',{ids:['Last001'],message:'Access warning',total:2,done:1});
+  const visited=[];
+  const browserSession={status:async()=>({}),referenceMetadata:async url=>{
+    visited.push(url);
+    throw {code:'POST_UNAVAILABLE',privateNotice:true};
+  }};
+  const queue=new ResearchQueue(store,async()=>assert.fail('No paid analysis'));
+  const server=createApp({store,queue,browserSession,thumbnailRoot:root,handoffOptions:{root}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await server.maintenanceClose();await new Promise(resolve=>server.close(resolve));store.close();await rm(root,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const state=async()=>await (await fetch(origin+'/api/state')).json();
+  const before=await state();
+  assert.equal(before.enrichment.resume,1);
+  assert.equal(visited.length,0);
+  const response=await fetch(origin+'/api/posts/verify',{method:'POST',headers:{origin,'x-research-token':before.csrf,'content-type':'application/json'},body:'{}'});
+  assert.ok(response.ok);
+  for(let count=0;count<30&&(await state()).enrichment.running;count++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(visited,['https://www.instagram.com/p/Last001/']);
+  assert.equal((await state()).enrichment.done,2);
+  assert.equal(store.setting('paused-verification',null),null);
+});

@@ -32,7 +32,7 @@ function readTiles(wanted){
   return tiles;
 }
 
-export async function repairGrid({evalPage,wait,active,blocked,store,thumbnailRoot,onProgress=()=>{},pages=SKIP_PAGE_LIMIT}){
+export async function repairGrid({evalPage,wait,active,blocked,store,thumbnailRoot,onProgress=()=>{},onTile=()=>{},pages=SKIP_PAGE_LIMIT}){
   // A manual repair has a fixed upper bound, even if scrolling never ends.
   if(!Number.isInteger(pages)||pages<1||pages>180)throw Error('Choose 1 to 180 grid screens.');
   const videos=await thumbnailVideos(store.list(),thumbnailRoot);
@@ -75,6 +75,8 @@ export async function repairGrid({evalPage,wait,active,blocked,store,thumbnailRo
         const bytes=Buffer.from(data,'base64');
         if(bytes.length>128*1024||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)continue;
         await saveThumbnail(thumbnailRoot,id,bytes,{missingOnly:true});
+        // Report only exact links with a real, saved image.
+        onTile(id);
         missing.delete(id);
         done++;
       }

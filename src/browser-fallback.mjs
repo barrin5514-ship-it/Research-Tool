@@ -94,6 +94,16 @@ export async function createBrowserFallback({readPost,fetchFile,capture,profileP
   return {
     // Lets callers check up front that the browser features can work.
     async requireCapture(){await devtools();},
+    // Only open an Instagram profile when the post itself supplied the owner.
+    async creatorStatus(owner){
+      if(!/^[a-zA-Z0-9._]{1,30}$/.test(owner)||['.','..'].includes(owner))return 'unknown';
+      return locked(async()=>{
+        if(!browserPath||!(await readMeta()).ownerConfirmed)return 'unknown';
+        await waitForClosed();
+        const {readSavedPage}=await import('./saved-page.mjs');
+        return readSavedPage({browserPath,profile,creator:owner,startBrowser:await devtools()});
+      });
+    },
     // A cover repair uses the same signed-in session and lock as a normal Saved check.
     async collectSaved({known,active,collection,limit=30,skip,previews}){return locked(async()=>{if(!browserPath||!(await readMeta()).ownerConfirmed)throw Error("Close the Research Agent sign-in browser and confirm sign-in first.");await waitForClosed();const {readSavedPage}=await import("./saved-page.mjs");const startDevtoolsBrowser=await devtools();return readSavedPage({browserPath,profile,known,active,collection,limit,skip,previews,startBrowser:startDevtoolsBrowser});});},
     // A verification can also keep the post’s own picture during the same visit.

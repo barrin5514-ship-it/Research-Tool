@@ -191,6 +191,12 @@
   <button id="reference-handoff-stop" class="secondary" type="button">Stop sending</button>
 </div>
   <button id="verify-posts" class="secondary" type="button">Check flagged Instagram links</button>
+  <!-- Give a long review its own progress display, including the current source. -->
+  <div id="verification-panel" hidden>
+    <progress id="verification-bar" max="100" value="0" aria-label="Instagram verification"></progress>
+    <span id="verification-label" role="status"></span>
+    <button type="button" class="secondary" id="stop-verification">Stop after this page</button>
+  </div>
   <details><summary id="trash-heading">Instagram checks and Trash</summary><div id="post-checks"></div></details>
 <p id="reference-handoff-hint" class="small" role="status"></p>
 <p id="reference-handoff-count" class="small"></p>

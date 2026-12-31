@@ -226,16 +226,34 @@ $('verify-posts').onclick=()=>action('/api/posts/verify').then(r=>message(r.mess
 $('personafy-refresh-preview').onclick=()=>action('/api/posts/enrich',{repair:true,ids:[...document.querySelectorAll('#personafy-pick-list input[data-video-id]')].filter(box=>!personafySelected.size||box.checked).map(box=>box.dataset.videoId)}).then(result=>message(result.message)).catch(error=>message(error.message));
 $('personafy-load-meta').onclick=()=>action('/api/posts/enrich',{missing:true}).then(result=>message(result.message)).catch(error=>{message(error.message);$('personafy-meta-status').textContent=error.message;});
 $('personafy-send-selected').onclick=async()=>{const ids=[...personafySelected];if(!ids.length){personafyMessage='Choose at least one post first.';syncPersonafySelectAll();message(personafyMessage);return;}$('personafy-send-status').textContent='Sending to Personafy…';const turn=firstTurn(ids);try{personafyMessage=await sendPosts('personafy',turn.now)+turn.note;for(const id of turn.now)personafySelected.delete(id);message(personafyMessage);}catch(error){personafyMessage=error.message;message(personafyMessage);}personafyPickFingerprint='';render();};
-// Only confirmed removals get a Restore button. Uncertain links stay in the library.
+// Private, archived and trashed posts all support manual restoration.
+// Keep the checks list small and remember the page between dashboard refreshes.
+let checkPage=0;
+$('stop-verification').onclick=()=>action('/api/posts/stop').then(r=>message(r.message)).catch(e=>message(e.message));
 function renderPostChecks(){
  const checks=state.postChecks||[];
- $('trash-heading').textContent='Instagram checks · '+checks.filter(x=>x.state==='review').length+' to review · Trash ('+checks.filter(x=>x.state==='trash').length+')';
- $('post-checks').replaceChildren(...checks.map(row=>{
+ const job=state.enrichment||{};
+ const pct=job.total?Math.min(100,Math.floor(100*job.done/job.total)):0;
+ $('verify-posts').textContent=job.resume&&!job.running?'Resume '+job.resume+' remaining checks':'Check flagged Instagram links';
+ $('verification-panel').hidden=!job.verifying;
+ $('verification-bar').value=pct;
+ $('verification-label').textContent=job.running?(job.stage||'Starting')+' · '+job.done+' of '+job.total+' · '+pct+'% · '+(job.covers||0)+' covers':(job.stopped?job.done+' of '+job.total+' · '+pct+'% · ':'')+job.message;
+ $('stop-verification').hidden=!job.running;
+ const hidden=['private','archived','trash'];
+ $('trash-heading').textContent='Instagram checks · '+checks.filter(x=>x.state==='review').length+' to review · '+hidden.map(key=>key[0].toUpperCase()+key.slice(1)+' ('+checks.filter(x=>x.state===key).length+')').join(' · ');
+ const pages=Math.max(1,Math.ceil(checks.length/30));
+ checkPage=Math.min(checkPage,pages-1);
+ const prev=el('button','Previous'),next=el('button','Next');
+ prev.disabled=!checkPage;next.disabled=checkPage>=pages-1;
+ prev.onclick=()=>{checkPage--;renderPostChecks();};
+ next.onclick=()=>{checkPage++;renderPostChecks();};
+ $('post-checks').replaceChildren(prev,' '+(checkPage+1)+' / '+pages+' ',next,...checks.slice(checkPage*30,checkPage*30+30).map(row=>{
    const item=el('p'),link=el('a',row.title+' · '+row.id);
    link.href='https://www.instagram.com/p/'+encodeURIComponent(row.id)+'/';
    link.target='_blank';link.rel='noopener noreferrer';
    item.append(link,' — '+row.state+' ');
-   if(row.state==='trash'){
+   if(row.next)item.append(' · '+row.reason+' · Next check '+new Date(row.next).toLocaleString()+' ');
+   if(hidden.includes(row.state)){
      personafySelected.delete(row.id);
      const restore=el('button','Restore');
      restore.onclick=()=>action('/api/posts/restore',{id:row.id}).then(r=>message(r.message)).catch(e=>message(e.message));

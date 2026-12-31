@@ -55,7 +55,19 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
   // Without one they say so straight away, instead of showing a price and then failing. Every action still asks before it spends.
   const deepseekReady=researchProvider==='deepseek'||Boolean(deepseekKey?.trim());
   const needDeepSeek=()=>{if(!deepseekReady)throw Error('DeepSeek is off because the tool was started without it. Close the tool and start it with Research Online to use it.');};
+  // A stopped check finishes its current page before yielding the browser.
+  let stopChecks=false;
   const enrichment={running:false,done:0,total:0,message:'',stopped:null};
+  // Keep the interrupted selection local. Send only counts to the dashboard.
+  const pausedChecks=store.setting('paused-verification',null);
+  if(pausedChecks)Object.assign(enrichment,{verifying:true,stopped:pausedChecks.message,
+    message:pausedChecks.message,done:pausedChecks.done,total:pausedChecks.total,resume:pausedChecks.ids.length});
+  function saveProgress(result,offset=0){
+    const {pending=[],message,stopped,done,total}=result;
+    const pause=stopped&&pending.length?{ids:pending,message,done:offset+done,total:offset+total}:null;
+    store.setSetting('paused-verification',pause);
+    Object.assign(enrichment,{resume:pending.length,done:offset+done,total:offset+total,stopped,message,stage:''});
+  }
   const savedAnalysis=new SavedAnalysis({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   const applyPlans=new ProjectApplyPlans({store,apiKey:deepseekKey,fetcher:deepseekFetch,isBusy:()=>queue.running||queue.active.size>0||batches?.starting||savedAnalysis.running||rechecks?.status().running||combinations?.status().running,onUsage:record=>recordUsage(USAGE_FILE,record)});
   // Only allow local batches when both the server and queue use local analysis.
@@ -96,13 +108,17 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
   // A sign-in warning pauses automatic checks until the owner checks links again.
   let checking=Promise.resolve();
   const reviewTimer=setInterval(()=>{
-    if(!browserSession?.referenceMetadata||researchBusy()||sync.running||wishlist.running||referenceHandoff.running||enrichment.stopped)return;
-    const next=store.postChecks().find(row=>row.state==='review'&&(!row.checked||Date.now()-row.checked>86400000)&&store.get(row.id));
+    if(!browserSession?.referenceMetadata||researchBusy()||sync.running||wishlist.running||referenceHandoff.running||coachlab.running||enrichment.stopped||enrichment.resume)return;
+    // Visit overdue links first. Keep the clock across restarts and recheck hidden links weekly.
+    const next=store.postChecks().filter(row=>['review','private','archived'].includes(row.state))
+      .sort((a,b)=>(a.next||0)-(b.next||0))
+      .find(row=>(row.next??(row.checked?row.checked+86400000:0))<=Date.now()&&store.checkVideo(row.id));
     if(!next)return;
-    Object.assign(enrichment,{running:true,total:1,done:0,message:'Checking Instagram availability…'});
+    stopChecks=false;
+    Object.assign(enrichment,{verifying:true,running:true,total:1,done:0,message:'Checking Instagram availability…'});
     // Idle checks can fill a missing preview just like a manual check.
-    checking=verifyPosts({store,thumbnailRoot,browser:browserSession,ids:[next.id]})
-      .then(result=>Object.assign(enrichment,result))
+    checking=verifyPosts({store,thumbnailRoot,browser:browserSession,ids:[next.id],advanced:true,active:()=>!stopChecks,onProgress:p=>Object.assign(enrichment,p)})
+      .then(result=>saveProgress(result))
       .catch(()=>{enrichment.stopped='Check the Instagram connection before continuing.';})
       .finally(()=>{enrichment.running=false;});
   },300000);
@@ -189,8 +205,15 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
         const count=store.trashHandoffs(body.ids);
         return send(200,{message:'Moved '+count+' to Trash. Restore them in Instagram checks and Trash.'});
       }
+      // The stop button cannot interrupt paid analysis or unrelated work.
+      if(path==='/api/posts/stop'){
+        if(!enrichment.running||!enrichment.verifying)throw Error('No verification is running.');
+        stopChecks=true;
+        return send(200,{message:'Stopping after this page.'});
+      }
       // Restoring simply makes the original row visible again.
       if(path==='/api/posts/restore'){
+        if(typeof body.id!=='string'||!/^[-_a-zA-Z0-9]{1,64}$/.test(body.id))throw Error('Invalid post.');
         store.restorePost(body.id);
         return send(200,{message:'Post restored.'});
       }
@@ -200,13 +223,22 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
         // Say straight away if the Personafy capture files are unavailable.
         await browserSession.requireCapture?.();
         if(researchBusy()||sync.running||wishlist.running||referenceHandoff.running)throw Error('Wait for the current work to finish before loading captions.');
-        const ids=Array.isArray(body.ids)?body.ids.filter(id=>typeof id==='string').slice(0,60):null;
-        enrichment.running=true;enrichment.done=0;enrichment.total=0;enrichment.stopped=null;enrichment.message='Loading captions and thumbnails slowly, one post at a time…';
+        // Resume only the saved list. Never let a browser supply a fake completed count.
+        const verifying=path.endsWith('/verify');
+        const paused=verifying?store.setting('paused-verification',null):null;
+        if(paused&&body.ids)throw Error('Resume the paused Instagram check first.');
+        const offset=paused?.done||0;
+        const ids=paused?.ids||(Array.isArray(body.ids)?body.ids.filter(id=>typeof id==='string').slice(0,60):null);
+        if(body.ids!==undefined&&(!Array.isArray(body.ids)||!body.ids.length||body.ids.some(id=>typeof id!=='string'||!/^[-_a-zA-Z0-9]{1,64}$/.test(id))))throw Error('Choose valid posts.');
+        stopChecks=false;
+        Object.assign(enrichment,{verifying:path.endsWith('/verify'),stage:'',covers:0});
+        enrichment.running=true;enrichment.done=offset;enrichment.total=paused?.total||0;enrichment.stopped=null;enrichment.message='Loading captions and thumbnails slowly, one post at a time…';
         // Both actions share the browser lock and the dashboard progress display.
         const work=path.endsWith('/verify')?verifyPosts:enrichPosts;
-        work({store,browser:browserSession,thumbnailRoot,ids,repair:body.repair===true,onProgress:progress=>{enrichment.done=progress.done;enrichment.total=progress.total;}})
+        checking=work({store,browser:browserSession,thumbnailRoot,ids,advanced:true,active:()=>!stopChecks,
+          repair:body.repair===true,onProgress:({done,total,stage,covers})=>Object.assign(enrichment,{done:offset+done,total:offset+total,stage,covers})})
           // Keep the count of links checked even when none of them returned a new cover.
-          .then(result=>{enrichment.done=Math.max(enrichment.done,result.done);enrichment.total=result.total;enrichment.stopped=result.stopped;enrichment.message=result.message;})
+          .then(result=>{if(verifying)return saveProgress(result,offset);enrichment.done=Math.max(enrichment.done,result.done);enrichment.total=result.total;enrichment.stopped=result.stopped;enrichment.message=result.message;})
           .catch(error=>{enrichment.stopped=error.message;enrichment.message=error.message;})
           .finally(()=>{enrichment.running=false;});
         return send(200,{message:work===verifyPosts?'Checking flagged links…':'Loading captions and thumbnails one at a time. This can take a few minutes.'});
@@ -283,7 +315,7 @@ export function createApp({store,queue,cleanupEnabled=false,localAIEnabled=false
       return send(404,{error:'Not found'});
     } catch(e) { return send(e.status || 400,{error:e.message || 'Request failed'}); }
   });
-  server.maintenanceClose=async()=>{closing=true;clearInterval(cleanupTimer);await cleaning;clearInterval(reviewTimer);await checking;clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
+  server.maintenanceClose=async()=>{closing=true;stopChecks=true;clearInterval(cleanupTimer);await cleaning;clearInterval(reviewTimer);await checking;clearInterval(timer);clearInterval(coachlabTimer);clearInterval(waitingTimer);await waitingRun;referenceHandoff.stop();await maintenance;await coachlabRun;await referenceHandoff.finished;};
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(timer);clearInterval(reviewTimer);});
   return server;
 }
